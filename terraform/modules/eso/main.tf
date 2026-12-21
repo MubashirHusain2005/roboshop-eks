@@ -30,7 +30,7 @@ data "aws_region" "region" {}
 
 
 resource "kubectl_manifest" "deployments_namespace" {
-  yaml_body  = <<EOF
+  yaml_body = <<EOF
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -38,16 +38,26 @@ metadata:
   labels:
     istio-injection: enabled
 EOF
+
+  # On destroy, wait until the namespace is gone, including its database volume claims.
+  # This permanently deletes the data in them.
+  wait = true
+
   depends_on = [var.cluster_endpoint]
 }
 
 resource "kubectl_manifest" "databases_namespace" {
-  yaml_body  = <<EOF
+  yaml_body = <<EOF
 apiVersion: v1
 kind: Namespace
 metadata:
   name: data-space
 EOF
+
+  # On destroy, wait until the namespace is gone, including its database volume claims.
+  # This permanently deletes the data in them.
+  wait = true
+
   depends_on = [var.cluster_endpoint]
 }
 

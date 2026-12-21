@@ -15,7 +15,7 @@ resource "helm_release" "prometheus" {
   wait             = true
   atomic           = false
   cleanup_on_fail  = false
-  timeout          = 300
+  timeout          = 900
 
   # Base values first, then any environment-specific overlays (later files win)
   values = concat(

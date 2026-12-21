@@ -671,6 +671,9 @@ spec:
     karpenter.sh/discovery: "${var.cluster_id}"
 EOF
 
+  # On destroy, wait for Karpenter to delete the instance profile it created
+  wait = true
+
   depends_on = [helm_release.karpenter]
 }
 
@@ -686,6 +689,8 @@ spec:
       labels:
         workload: app # same label as the managed node groups; the databases' node affinity requires it
     spec:
+      # Longest a node may take to drain; after this, pod disruption budgets can't hold it up
+      terminationGracePeriod: 10m
       nodeClassRef:
         group: karpenter.k8s.aws
         kind: EC2NodeClass
@@ -711,9 +716,16 @@ spec:
     consolidateAfter: ${var.consolidate_after}
 EOF
 
+  # On destroy, wait for Karpenter to terminate its EC2 instances. Otherwise they keep
+  # running after the cluster is gone and block deletion of the security groups and subnets.
+  wait = true
+
+  # The nodes need their access entry and IAM permissions until they have shut down
   depends_on = [
     helm_release.karpenter,
-    kubectl_manifest.karpenter_node_class
+    kubectl_manifest.karpenter_node_class,
+    aws_eks_access_entry.karpenter_node,
+    aws_iam_role_policy_attachment.instance-profile-attach
   ]
 }
 

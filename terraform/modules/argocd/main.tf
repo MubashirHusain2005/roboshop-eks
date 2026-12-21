@@ -111,6 +111,9 @@ kind: Application
 metadata:
   name: robotshop-app
   namespace: argo-cd
+  # Deleting the Application also deletes everything it deployed
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
 spec:
   project: default
   source:
@@ -137,6 +140,9 @@ spec:
     syncOptions:
       - CreateNamespace=true   
 EOF
+
+  # On destroy, wait for Argo CD to finish removing the app
+  wait = true
 
   depends_on = [
     helm_release.argocd_deploy

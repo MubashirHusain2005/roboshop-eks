@@ -147,6 +147,9 @@ module "istio" {
 
   jaeger_persistent_storage = var.jaeger_persistent_storage
   jaeger_storage_size       = var.jaeger_storage_size
+
+  # Without this, destroy removes the nodes and our cluster access while Istio is still uninstalling
+  depends_on = [module.eks]
 }
 
 module "eso" {
