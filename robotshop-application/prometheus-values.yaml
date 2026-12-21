@@ -1,3 +1,54 @@
+# EKS manages the control plane, so these components can't be scraped.
+# Disabling them avoids permanently DOWN targets and false alerts
+# (KubeControllerManagerDown, KubeSchedulerDown, etc.).
+grafana:
+  enabled: true
+  # Empty = the chart generates a random admin password and stores it in the
+  # prometheus-grafana secret (key: admin-password). User is "admin".
+  adminPassword: ""
+
+  # Istio dashboards downloaded from grafana.com when Grafana starts
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+        - name: istio
+          orgId: 1
+          folder: Istio
+          type: file
+          disableDeletion: false
+          editable: true
+          options:
+            path: /var/lib/grafana/dashboards/istio
+  dashboards:
+    istio:
+      istio-mesh:
+        gnetId: 7639
+        revision: 353
+        datasource: Prometheus
+      istio-service:
+        gnetId: 7636
+        revision: 352
+        datasource: Prometheus
+      istio-workload:
+        gnetId: 7630
+        revision: 353
+        datasource: Prometheus
+      istio-control-plane:
+        gnetId: 7645
+        revision: 352
+        datasource: Prometheus
+
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+# kube-proxy on EKS binds its metrics endpoint to 127.0.0.1, so it shows as DOWN.
+kubeProxy:
+  enabled: false
+
 prometheus:
   prometheusSpec:
     resources:
@@ -35,26 +86,33 @@ prometheus:
             action: keep
             regex: istiod;http-monitoring
 
-      - job_name: 'envoy-stats'
-        metrics_path: /stats/prometheus    
+      # Scrapes any pod with prometheus.io/* annotations. For pods with an Istio sidecar,
+      # Istio rewrites these to :15020/stats/prometheus, which merges Envoy + app metrics.
+      # Replaces the old envoy-stats (:15090) job — keeping both would double-count istio_* metrics.
+      - job_name: 'kubernetes-pods'
         kubernetes_sd_configs:
-          - role: pod                     
+          - role: pod
         relabel_configs:
-          - source_labels: [__meta_kubernetes_pod_container_port_name]  
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
             action: keep
-            regex: '.*-envoy-prom'        
-          - source_labels: [__address__]
+            regex: "true"
+          - source_labels: [__meta_kubernetes_pod_phase]
+            action: drop
+            regex: Pending|Succeeded|Failed
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
             action: replace
-            regex: ([^:]+)(?::\d+)?
-            replacement: $1:15090
+            target_label: __metrics_path__
+            regex: (.+)
+          - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+            action: replace
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
             target_label: __address__
           - action: labelmap
             regex: __meta_kubernetes_pod_label_(.+)
           - source_labels: [__meta_kubernetes_namespace]
-            action: replace
             target_label: namespace
           - source_labels: [__meta_kubernetes_pod_name]
-            action: replace
             target_label: pod
 
 alertmanager:
@@ -76,7 +134,7 @@ alertmanager:
       - name: "email-alert"
         email_configs:
           - to: "stokemubashir@gmail.com"
-            from: "alerts@example.com"
+            from: "stokemubashir@gmail.com"
             smarthost: "smtp.gmail.com:587"
             auth_username: "stokemubashir@gmail.com"
             auth_password_file: /etc/alertmanager/secrets/gmail_password

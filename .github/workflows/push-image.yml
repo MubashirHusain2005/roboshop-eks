@@ -1,6 +1,5 @@
 name: Build Scan and Push Docker Images to ECR
 
-
 on:
   push:
     branches:
@@ -69,7 +68,7 @@ jobs:
       - name: Save Docker Image
         run: docker save -o ${{ matrix.service }}.tar ${{ steps.build-image.outputs.image-ref }}
 
-      - name: Scan with Clair
+      - name: Scan image with Clair for security flaws
         uses: quay/clair-action@main
         with:
           image-path: ${{ matrix.service }}.tar

@@ -313,155 +313,232 @@ resource "aws_iam_role" "karpenter_controller_role" {
   })
 }
 
+# Controller permissions follow the official Karpenter v1.9 policy:
+# https://karpenter.sh/v1.9/reference/cloudformation/
+# Split into two policies because the whole thing is close to the 6,144 character IAM limit.
+locals {
+  ec2_arn          = "arn:aws:ec2:${var.aws_region}"
+  cluster_tag      = "kubernetes.io/cluster/${var.cluster_name}"
+  instance_profile = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:instance-profile/*"
+}
+
+##EC2: launch, tag and terminate nodes. Writes are limited to resources Karpenter created for this cluster
 resource "aws_iam_policy" "iam_karpenter_policy" {
   name = "iampolicy-karpenter"
 
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-
       {
+        Sid    = "AllowScopedEC2InstanceAccessActions"
         Effect = "Allow"
-        Action = [
-          "ec2:DescribeImages",
-          "ec2:DescribeSubnets",
-          "ec2:DescribeSecurityGroups",
-          "ec2:DescribeLaunchTemplates",
-          "ec2:DescribeInstances",
-          "ec2:DescribeInstanceTypes",
-          "ec2:DescribeInstanceTypeOfferings",
-          "ec2:DescribeAvailabilityZones",
-          "ec2:DescribeSpotPriceHistory",
-          "pricing:GetProducts",
-          "eks:DescribeCluster"
-        ]
-        Resource = "*"
-      },
-
-      {
-        Effect = "Allow"
-        Action = [
-          "iam:PassRole"
-        ]
-        Resource = aws_iam_role.karpenter_profile_instance_role.arn
-
-      },
-
-      {
-        Effect = "Allow"
-        Action = [
-          "iam:CreateInstanceProfile",
-          "iam:DeleteInstanceProfile",
-          "iam:GetInstanceProfile",
-          "iam:AddRoleToInstanceProfile",
-          "iam:RemoveRoleFromInstanceProfile",
-          "iam:TagInstanceProfile"
-        ]
-        Resource = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:instance-profile/karpenter-*"
-      },
-
-      {
-        Effect = "Allow"
-        Action = [
-          "ec2:RunInstances"
-        ]
+        Action = ["ec2:RunInstances", "ec2:CreateFleet"]
         Resource = [
-          "arn:aws:ec2:*:${data.aws_caller_identity.current.account_id}:instance/*",
-          "arn:aws:ec2:*:${data.aws_caller_identity.current.account_id}:volume/*",
-          "arn:aws:ec2:*:${data.aws_caller_identity.current.account_id}:network-interface/*",
-          "arn:aws:ec2:*:${data.aws_caller_identity.current.account_id}:security-group/*",
-          "arn:aws:ec2:*:${data.aws_caller_identity.current.account_id}:subnet/*",
-          "arn:aws:ec2:*:${data.aws_caller_identity.current.account_id}:launch-template/*"
+          "${local.ec2_arn}::image/*",
+          "${local.ec2_arn}::snapshot/*",
+          "${local.ec2_arn}:*:security-group/*",
+          "${local.ec2_arn}:*:subnet/*",
+          "${local.ec2_arn}:*:capacity-reservation/*"
         ]
+      },
+      {
+        Sid      = "AllowScopedEC2LaunchTemplateAccessActions"
+        Effect   = "Allow"
+        Action   = ["ec2:RunInstances", "ec2:CreateFleet"]
+        Resource = "${local.ec2_arn}:*:launch-template/*"
         Condition = {
-          StringLike = {
-            "ec2:InstanceProfile" = aws_iam_role.karpenter_profile_instance_role.arn
-
-          }
+          StringEquals = { "aws:ResourceTag/${local.cluster_tag}" = "owned" }
+          StringLike   = { "aws:ResourceTag/karpenter.sh/nodepool" = "*" }
         }
       },
-
       {
+        Sid    = "AllowScopedEC2InstanceActionsWithTags"
         Effect = "Allow"
-        Action = [
-          "ec2:CreateTags"
-        ]
+        Action = ["ec2:RunInstances", "ec2:CreateFleet", "ec2:CreateLaunchTemplate"]
         Resource = [
-          "arn:aws:ec2:*:${data.aws_caller_identity.current.account_id}:instance/*",
-          "arn:aws:ec2:*:${data.aws_caller_identity.current.account_id}:volume/*",
-          "arn:aws:ec2:*:${data.aws_caller_identity.current.account_id}:network-interface/*"
+          "${local.ec2_arn}:*:fleet/*",
+          "${local.ec2_arn}:*:instance/*",
+          "${local.ec2_arn}:*:volume/*",
+          "${local.ec2_arn}:*:network-interface/*",
+          "${local.ec2_arn}:*:launch-template/*",
+          "${local.ec2_arn}:*:spot-instances-request/*",
+          "${local.ec2_arn}:*:capacity-reservation/*"
         ]
         Condition = {
           StringEquals = {
-            "aws:RequestedRegion" = var.aws_region
-
+            "aws:RequestTag/${local.cluster_tag}" = "owned"
+            "aws:RequestTag/eks:eks-cluster-name" = var.cluster_name
           }
+          StringLike = { "aws:RequestTag/karpenter.sh/nodepool" = "*" }
         }
       },
-
       {
+        Sid    = "AllowScopedResourceCreationTagging"
         Effect = "Allow"
-        Action = [
-          "ec2:TerminateInstances"
+        Action = "ec2:CreateTags"
+        Resource = [
+          "${local.ec2_arn}:*:fleet/*",
+          "${local.ec2_arn}:*:instance/*",
+          "${local.ec2_arn}:*:volume/*",
+          "${local.ec2_arn}:*:network-interface/*",
+          "${local.ec2_arn}:*:launch-template/*",
+          "${local.ec2_arn}:*:spot-instances-request/*"
         ]
-        Resource = "arn:aws:ec2:*:${data.aws_caller_identity.current.account_id}:instance/*"
         Condition = {
-          StringLike = {
-            "ec2:ResourceTag/karpenter.sh/discovery" = var.cluster_id
-
+          StringEquals = {
+            "aws:RequestTag/${local.cluster_tag}" = "owned"
+            "aws:RequestTag/eks:eks-cluster-name" = var.cluster_name
+            "ec2:CreateAction"                    = ["RunInstances", "CreateFleet", "CreateLaunchTemplate"]
           }
+          StringLike = { "aws:RequestTag/karpenter.sh/nodepool" = "*" }
         }
       },
-
       {
-        Effect = "Allow"
-        Action = [
-          "ec2:DeleteLaunchTemplate"
-        ]
-        Resource = "arn:aws:ec2:*:${data.aws_caller_identity.current.account_id}:launch-template/*"
+        Sid      = "AllowScopedResourceTagging"
+        Effect   = "Allow"
+        Action   = "ec2:CreateTags"
+        Resource = "${local.ec2_arn}:*:instance/*"
         Condition = {
-          StringLike = {
-            "ec2:ResourceTag/karpenter.sh/discovery" = var.cluster_id
-
-          }
+          StringEquals                = { "aws:ResourceTag/${local.cluster_tag}" = "owned" }
+          StringLike                  = { "aws:ResourceTag/karpenter.sh/nodepool" = "*" }
+          StringEqualsIfExists        = { "aws:RequestTag/eks:eks-cluster-name" = var.cluster_name }
+          "ForAllValues:StringEquals" = { "aws:TagKeys" = ["eks:eks-cluster-name", "karpenter.sh/nodeclaim", "Name"] }
         }
       },
-
       {
+        Sid    = "AllowScopedDeletion"
+        Effect = "Allow"
+        Action = ["ec2:TerminateInstances", "ec2:DeleteLaunchTemplate"]
+        Resource = [
+          "${local.ec2_arn}:*:instance/*",
+          "${local.ec2_arn}:*:launch-template/*"
+        ]
+        Condition = {
+          StringEquals = { "aws:ResourceTag/${local.cluster_tag}" = "owned" }
+          StringLike   = { "aws:ResourceTag/karpenter.sh/nodepool" = "*" }
+        }
+      }
+    ]
+  })
+}
+
+##Discovery, instance profiles, interruption queue
+resource "aws_iam_policy" "iam_karpenter_support_policy" {
+  name = "iampolicy-karpenter-support"
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "AllowRegionalReadActions"
         Effect = "Allow"
         Action = [
-          "ec2:CreateLaunchTemplate"
+          "ec2:DescribeCapacityReservations",
+          "ec2:DescribeImages",
+          "ec2:DescribeInstances",
+          "ec2:DescribeInstanceTypeOfferings",
+          "ec2:DescribeInstanceTypes",
+          "ec2:DescribeLaunchTemplates",
+          "ec2:DescribeSecurityGroups",
+          "ec2:DescribeSpotPriceHistory",
+          "ec2:DescribeSubnets"
         ]
-        Resource = "arn:aws:ec2:*:${data.aws_caller_identity.current.account_id}:launch-template/*"
+        Resource  = "*"
+        Condition = { StringEquals = { "aws:RequestedRegion" = var.aws_region } }
       },
-
       {
-        Effect = "Allow"
-        Action = [
-          "ec2:CreateFleet"
-        ]
-        Resource = "arn:aws:ec2:*:${data.aws_caller_identity.current.account_id}:fleet/*"
+        # AWS publishes the EKS AMI IDs here; needed for the al2023@... alias
+        Sid      = "AllowSSMReadActions"
+        Effect   = "Allow"
+        Action   = "ssm:GetParameter"
+        Resource = "arn:aws:ssm:${var.aws_region}::parameter/aws/service/*"
       },
-
       {
-        Effect = "Allow"
-        Action = [
-          "sqs:SendMessage",
-          "sqs:ReceiveMessage",
-          "sqs:DeleteMessage",
-          "sqs:GetQueueAttributes",
-          "sqs:GetQueueUrl"
-        ]
+        Sid      = "AllowPricingReadActions"
+        Effect   = "Allow"
+        Action   = "pricing:GetProducts"
+        Resource = "*"
+      },
+      {
+        Sid      = "AllowInterruptionQueueActions"
+        Effect   = "Allow"
+        Action   = ["sqs:DeleteMessage", "sqs:GetQueueUrl", "sqs:ReceiveMessage"]
         Resource = aws_sqs_queue.karpenter_interruption.arn
-
       },
-
       {
+        Sid       = "AllowPassingInstanceRole"
+        Effect    = "Allow"
+        Action    = "iam:PassRole"
+        Resource  = aws_iam_role.karpenter_profile_instance_role.arn
+        Condition = { StringEquals = { "iam:PassedToService" = "ec2.amazonaws.com" } }
+      },
+      {
+        Sid      = "AllowScopedInstanceProfileCreationActions"
+        Effect   = "Allow"
+        Action   = "iam:CreateInstanceProfile"
+        Resource = local.instance_profile
+        Condition = {
+          StringEquals = {
+            "aws:RequestTag/${local.cluster_tag}"          = "owned"
+            "aws:RequestTag/eks:eks-cluster-name"          = var.cluster_name
+            "aws:RequestTag/topology.kubernetes.io/region" = var.aws_region
+          }
+          StringLike = { "aws:RequestTag/karpenter.k8s.aws/ec2nodeclass" = "*" }
+        }
+      },
+      {
+        Sid      = "AllowScopedInstanceProfileTagActions"
+        Effect   = "Allow"
+        Action   = "iam:TagInstanceProfile"
+        Resource = local.instance_profile
+        Condition = {
+          StringEquals = {
+            "aws:ResourceTag/${local.cluster_tag}"          = "owned"
+            "aws:ResourceTag/topology.kubernetes.io/region" = var.aws_region
+            "aws:RequestTag/${local.cluster_tag}"           = "owned"
+            "aws:RequestTag/eks:eks-cluster-name"           = var.cluster_name
+            "aws:RequestTag/topology.kubernetes.io/region"  = var.aws_region
+          }
+          StringLike = {
+            "aws:ResourceTag/karpenter.k8s.aws/ec2nodeclass" = "*"
+            "aws:RequestTag/karpenter.k8s.aws/ec2nodeclass"  = "*"
+          }
+        }
+      },
+      {
+        Sid    = "AllowScopedInstanceProfileActions"
         Effect = "Allow"
         Action = [
-          "ssm:GetParameter"
+          "iam:AddRoleToInstanceProfile",
+          "iam:RemoveRoleFromInstanceProfile",
+          "iam:DeleteInstanceProfile"
         ]
-        Resource = "arn:aws:ssm:*:${data.aws_caller_identity.current.account_id}:parameter/karpenter/*"
+        Resource = local.instance_profile
+        Condition = {
+          StringEquals = {
+            "aws:ResourceTag/${local.cluster_tag}"          = "owned"
+            "aws:ResourceTag/topology.kubernetes.io/region" = var.aws_region
+          }
+          StringLike = { "aws:ResourceTag/karpenter.k8s.aws/ec2nodeclass" = "*" }
+        }
+      },
+      {
+        Sid      = "AllowInstanceProfileReadActions"
+        Effect   = "Allow"
+        Action   = "iam:GetInstanceProfile"
+        Resource = local.instance_profile
+      },
+      {
+        Sid      = "AllowUnscopedInstanceProfileListAction"
+        Effect   = "Allow"
+        Action   = "iam:ListInstanceProfiles"
+        Resource = "*"
+      },
+      {
+        Sid      = "AllowAPIServerEndpointDiscovery"
+        Effect   = "Allow"
+        Action   = "eks:DescribeCluster"
+        Resource = "arn:aws:eks:${var.aws_region}:${data.aws_caller_identity.current.account_id}:cluster/${var.cluster_name}"
       }
     ]
   })
@@ -471,6 +548,11 @@ resource "aws_iam_policy" "iam_karpenter_policy" {
 resource "aws_iam_role_policy_attachment" "iampolicyattach_karpenter" {
   role       = aws_iam_role.karpenter_controller_role.name
   policy_arn = aws_iam_policy.iam_karpenter_policy.arn
+}
+
+resource "aws_iam_role_policy_attachment" "iampolicyattach_karpenter_support" {
+  role       = aws_iam_role.karpenter_controller_role.name
+  policy_arn = aws_iam_policy.iam_karpenter_support_policy.arn
 }
 
 
@@ -508,7 +590,7 @@ resource "helm_release" "karpenter" {
   repository = "oci://public.ecr.aws/karpenter"
   chart      = "karpenter"
   namespace  = "karpenter"
-  version    = "1.1.1"
+  version    = "1.9.0"
 
   create_namespace = false
 
@@ -563,7 +645,8 @@ resource "helm_release" "karpenter" {
     kubectl_manifest.karpenter_namespace,
     kubernetes_service_account_v1.karpenter_serviceaact,
     aws_sqs_queue.karpenter_interruption,
-    aws_iam_role_policy_attachment.iampolicyattach_karpenter
+    aws_iam_role_policy_attachment.iampolicyattach_karpenter,
+    aws_iam_role_policy_attachment.iampolicyattach_karpenter_support
   ]
 }
 
@@ -576,7 +659,7 @@ metadata:
   name: default
 spec:
   amiSelectorTerms:
-    - alias: al2023@latest
+    - alias: ${var.ami_alias}
   role: "${aws_iam_role.karpenter_profile_instance_role.name}"
   subnetSelectorTerms:
     - tags:
@@ -599,6 +682,9 @@ metadata:
   name: default
 spec:
   template:
+    metadata:
+      labels:
+        workload: app # same label as the managed node groups; the databases' node affinity requires it
     spec:
       nodeClassRef:
         group: karpenter.k8s.aws
@@ -607,7 +693,7 @@ spec:
       requirements:
         - key: karpenter.sh/capacity-type
           operator: In
-          values: ["spot", "on-demand"]
+          values: ${jsonencode(var.capacity_types)}
         - key: kubernetes.io/arch
           operator: In
           values: ["amd64"]
@@ -618,11 +704,11 @@ spec:
           operator: Gt
           values: ["2"]
   limits:
-    cpu: 1000
-    memory: 1000Gi
+    cpu: ${var.cpu_limit}
+    memory: ${var.memory_limit}
   disruption:
     consolidationPolicy: WhenEmptyOrUnderutilized
-    consolidateAfter: 2m
+    consolidateAfter: ${var.consolidate_after}
 EOF
 
   depends_on = [
@@ -659,7 +745,7 @@ resource "kubernetes_config_map_v1" "aws_auth" {
 
 resource "aws_eks_access_entry" "karpenter_node" {
   cluster_name  = var.cluster_name
-  principal_arn = "arn:aws:iam::038774803581:role/karpenter-profile-instance"
+  principal_arn = aws_iam_role.karpenter_profile_instance_role.arn
   type          = "EC2_LINUX"
 }
 

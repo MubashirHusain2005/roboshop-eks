@@ -3,13 +3,13 @@ data "aws_secretsmanager_secret" "prometheus_secrets" {
 }
 
 
-##Promethues to collect core Kubernetes metrics
+##Promethues + Grafana to collect core Kubernetes metrics
 resource "helm_release" "prometheus" {
   name       = "prometheus"
   repository = "https://prometheus-community.github.io/helm-charts"
   chart      = "kube-prometheus-stack"
   namespace  = "monitoring"
-  version    = "55.5.0"
+  version    = "96.9.1"
 
   create_namespace = false
   wait             = true
@@ -17,9 +17,11 @@ resource "helm_release" "prometheus" {
   cleanup_on_fail  = false
   timeout          = 300
 
-  values = [
-    file(var.prometheus_values_file)
-  ]
+  # Base values first, then any environment-specific overlays (later files win)
+  values = concat(
+    [file(var.prometheus_values_file)],
+    [for f in var.prometheus_extra_values_files : file(f)]
+  )
 
 }
 
@@ -62,7 +64,7 @@ resource "helm_release" "mysql_exporter" {
   ]
 }
 
-###Redis exporter to collect redis metrics
+## Redis exporter to collect redis metrics
 resource "helm_release" "redis_exporter" {
   name       = "redis-exporter"
   namespace  = "monitoring"
@@ -95,46 +97,68 @@ resource "helm_release" "redis_exporter" {
 
 
 ##Alerts
-resource "kubectl_manifest" "prometheus_rule" {
-  yaml_body = <<EOF
-
-apiVersion: monitoring.coreos.com/v1
-kind: PrometheusRule
-metadata:
-  name: node-resource-alerts
-  namespace: monitoring
-spec:
-  groups:
-  - name: node-alerts
-    rules:
-
-    - alert: HighNodeCPU
-      expr: 100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 50
-      for: 5m
+resource "kubectl_manifest" "platform_alerts" {
+  yaml_body = <<-EOF
+    apiVersion: monitoring.coreos.com/v1
+    kind: PrometheusRule
+    metadata:
+      name: platform-alerts
+      namespace: monitoring
       labels:
-        severity: warning
-      annotations:
-        description: "Node CPU usage above 50%"
+        release: ${helm_release.prometheus.name}
+    spec:
+      groups:
+        - name: node-alerts
+          rules:
+            - alert: HighNodeCPU
+              expr: 100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85
+              for: 15m
+              labels:
+                severity: warning
+              annotations:
+                summary: "High CPU on node {{ $labels.instance }}"
+                description: "CPU has been above 85% for 15 minutes ({{ $value | humanize }}%)."
+                runbook_url: "https://github.com/YOUR_REPO/blob/main/runbooks/high-node-cpu.md"
 
-    - alert: HighNodeMemory
-      expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 70
-      for: 2m
-      labels:
-        severity: critical
-      annotations:
-        description: "Node memory usage above 70%"
-    
-    - alert: PodRestart
-      expr: kube_pod_container_status_restarts_total > 2
-      for: 5m
-      labels:
-        severity: warning
-      annotations:
-        description: "Pod restart detected"
+            - alert: HighNodeMemory
+              expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 90
+              for: 10m
+              labels:
+                severity: critical
+              annotations:
+                summary: "High memory on node {{ $labels.instance }}"
+                description: "Memory has been above 90% for 10 minutes ({{ $value | humanize }}%)."
+                runbook_url: "https://github.com/YOUR_REPO/blob/main/runbooks/high-node-memory.md"
 
+        - name: workload-alerts
+          rules:
+            - alert: PodRestarting
+              expr: increase(kube_pod_container_status_restarts_total[15m]) > 3
+              labels:
+                severity: warning
+              annotations:
+                summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} is restarting"
+                description: "Container {{ $labels.container }} restarted more than 3 times in 15 minutes."
+                runbook_url: "https://github.com/YOUR_REPO/blob/main/runbooks/pod-restarting.md"
 
-EOF
+            - alert: HighErrorRate
+              expr: |
+                100 * sum by (destination_service_name) (
+                  rate(istio_requests_total{reporter="destination", destination_workload_namespace="app-space", response_code=~"5.."}[5m]))
+                / sum by (destination_service_name) (
+                  rate(istio_requests_total{reporter="destination", destination_workload_namespace="app-space"}[5m]))
+                > 5
+              for: 5m
+              labels:
+                severity: critical
+              annotations:
+                summary: "{{ $labels.destination_service_name }} is returning errors"
+                description: "More than 5% of requests have failed for 5 minutes ({{ $value | humanize }}%)."
+                runbook_url: "https://github.com/YOUR_REPO/blob/main/runbooks/high-error-rate.md"
+  EOF
 
   depends_on = [helm_release.prometheus]
-
 }
+
+
+

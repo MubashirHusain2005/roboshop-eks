@@ -146,7 +146,7 @@ resource "helm_release" "external_secrets" {
   namespace  = "external-secrets"
   repository = "https://charts.external-secrets.io"
   chart      = "external-secrets"
-  version    = "0.14.0"
+  version    = "2.8.0"
 
   values = [
     templatefile("${path.root}/${var.external_secrets_values_file}", {})
@@ -159,7 +159,7 @@ resource "helm_release" "external_secrets" {
 
 resource "kubectl_manifest" "clustersecret_store" {
   yaml_body = <<EOF
-apiVersion: external-secrets.io/v1beta1
+apiVersion: external-secrets.io/v1
 kind: ClusterSecretStore
 metadata:
   name: aws-secrets
@@ -184,7 +184,7 @@ EOF
 
 resource "kubectl_manifest" "external_secret_mysql" {
   yaml_body = <<EOF
-apiVersion: external-secrets.io/v1beta1
+apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: mysql-secret
@@ -223,7 +223,7 @@ EOF
 
 resource "kubectl_manifest" "external_secret_rabbitmq" {
   yaml_body = <<EOF
-apiVersion: external-secrets.io/v1beta1
+apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: rabbitmq-secret
@@ -253,7 +253,7 @@ EOF
 
 resource "kubectl_manifest" "external_secret_rabbitmq_app_space" {
   yaml_body = <<EOF
-apiVersion: external-secrets.io/v1beta1
+apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: rabbitmq-secret
@@ -284,7 +284,7 @@ EOF
 
 resource "kubectl_manifest" "external_secret_shipping" {
   yaml_body = <<EOF
-apiVersion: external-secrets.io/v1beta1
+apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: shipping-secret
@@ -319,7 +319,7 @@ EOF
 
 resource "kubectl_manifest" "mysql_exporter_secret" {
   yaml_body = <<EOF
-apiVersion: external-secrets.io/v1beta1
+apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: mysql-metrics-credentials
@@ -345,7 +345,7 @@ EOF
 
 resource "kubectl_manifest" "redis_exporter_secret" {
   yaml_body = <<EOF
-apiVersion: external-secrets.io/v1beta1
+apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: redis-exporter-credentials
@@ -371,7 +371,7 @@ EOF
 
 resource "kubectl_manifest" "gmail_password_alertmanager" {
   yaml_body = <<EOF
-apiVersion: external-secrets.io/v1beta1
+apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: alertmanager-config

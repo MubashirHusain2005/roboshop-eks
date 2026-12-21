@@ -457,6 +457,9 @@ spec:
       - name: robot-app-dispatch
         image: {{ .Values.global.registry }}/dispatch:{{ .Values.global.imageTag }}
         imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        env:
+          - name: AMQP_HOST
+            value: rabbitmq.{{ .Values.namespaces.data }}.svc.cluster.local
         resources:
           requests:
             cpu: {{ .Values.dispatch.resources.requests.cpu }}
@@ -557,6 +560,8 @@ spec:
         ports:
         - containerPort: {{ .Values.payment.port }}
         env:
+          - name: PAYMENT_GATEWAY
+            value: {{ .Values.payment.gateway | quote }}
           - name: AMQP_HOST
             value: rabbitmq.{{ .Values.namespaces.data }}.svc.cluster.local
           - name: AMQP_PORT

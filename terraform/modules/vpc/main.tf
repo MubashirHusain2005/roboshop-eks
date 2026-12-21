@@ -29,13 +29,34 @@ terraform {
 }
 
 data "aws_caller_identity" "current" {}
+data "aws_region" "current" {}
+
+locals {
+  # One public and one private /24 per AZ. Public subnets start at x.x.1.0, private at x.x.11.0,
+  # so adding an AZ later never shifts the CIDRs of the existing subnets.
+  public_subnets = {
+    for i, az in var.azs : "public-subnet-${substr(az, -2, 2)}" => {
+      cidr = cidrsubnet(var.vpc_cidr, 8, i + 1)
+      az   = az
+    }
+  }
+  private_subnets = {
+    for i, az in var.azs : "private-subnet-${substr(az, -2, 2)}" => {
+      cidr = cidrsubnet(var.vpc_cidr, 8, i + 11)
+      az   = az
+    }
+  }
+
+  # With single_nat_gateway only the first public subnet gets a NAT gateway; otherwise every AZ gets one.
+  nat_subnets = var.single_nat_gateway ? { (keys(local.public_subnets)[0]) = local.public_subnets[keys(local.public_subnets)[0]] } : local.public_subnets
+}
 
 #KMS encryption used later for EKS Cluster encryption
 
 resource "aws_kms_key" "kms_key" {
   description             = "Encryption KMS key"
   enable_key_rotation     = true
-  deletion_window_in_days = 20
+  deletion_window_in_days = var.kms_deletion_window_days
 }
 
 
@@ -58,7 +79,7 @@ resource "aws_kms_key_policy" "kms_key_policy" {
         Effect = "Allow"
 
         Principal = {
-          AWS = "arn:aws:iam::038774803581:root"
+          AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
         }
 
         Action   = "kms:*"
@@ -70,7 +91,7 @@ resource "aws_kms_key_policy" "kms_key_policy" {
         Effect = "Allow"
 
         Principal = {
-          Service = "logs.eu-west-2.amazonaws.com"
+          Service = "logs.${data.aws_region.current.region}.amazonaws.com"
         }
 
         Action = [
@@ -124,11 +145,10 @@ resource "aws_internet_gateway" "igw" {
   tags = {
     Name = "IGW"
   }
-
 }
 
 resource "aws_subnet" "public" {
-  for_each                = var.public_subnets
+  for_each                = local.public_subnets
   vpc_id                  = aws_vpc.eks_vpc.id
   cidr_block              = each.value.cidr
   availability_zone       = each.value.az
@@ -170,7 +190,7 @@ resource "aws_route_table_association" "public" {
 }
 
 resource "aws_subnet" "private" {
-  for_each                = var.private_subnets
+  for_each                = local.private_subnets
   vpc_id                  = aws_vpc.eks_vpc.id
   cidr_block              = each.value.cidr
   availability_zone       = each.value.az
@@ -193,7 +213,7 @@ resource "aws_subnet" "private" {
 
 
 resource "aws_eip" "ngw_eip" {
-  for_each = var.public_subnets
+  for_each = local.nat_subnets
 
   domain = "vpc"
 
@@ -205,7 +225,7 @@ resource "aws_eip" "ngw_eip" {
 }
 
 resource "aws_nat_gateway" "ngw" {
-  for_each = var.public_subnets
+  for_each = local.nat_subnets
 
   subnet_id     = aws_subnet.public[each.key].id
   allocation_id = aws_eip.ngw_eip[each.key].id
@@ -218,16 +238,17 @@ resource "aws_nat_gateway" "ngw" {
 }
 
 resource "aws_route_table" "private" {
-  for_each = var.private_subnets
+  for_each = local.private_subnets
 
   vpc_id = aws_vpc.eks_vpc.id
 
   route {
     cidr_block = "0.0.0.0/0"
-    nat_gateway_id = aws_nat_gateway.ngw[[
-      for key, subnet in var.public_subnets :
+    # Use the NAT gateway in the same AZ when there is one, else the single shared NAT gateway.
+    nat_gateway_id = aws_nat_gateway.ngw[coalescelist([
+      for key, subnet in local.nat_subnets :
       key if subnet.az == each.value.az
-    ][0]].id
+    ], keys(local.nat_subnets))[0]].id
   }
 
   tags = {
@@ -242,7 +263,7 @@ resource "aws_route_table" "private" {
 #so routing takes effect.
 
 resource "aws_route_table_association" "private" {
-  for_each = var.private_subnets
+  for_each = local.private_subnets
 
   subnet_id      = aws_subnet.private[each.key].id
   route_table_id = aws_route_table.private[each.key].id
@@ -261,7 +282,7 @@ resource "aws_flow_log" "cloud_watch" {
 #Stores the log streams
 resource "aws_cloudwatch_log_group" "cloud_watch_logs" {
   name              = "logs_for_cloudwatch"
-  retention_in_days = 7
+  retention_in_days = var.log_retention_days
   kms_key_id        = aws_kms_key.kms_key.arn
 }
 

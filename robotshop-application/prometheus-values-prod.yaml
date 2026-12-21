@@ -1,0 +1,19 @@
+# Production overlay for kube-prometheus-stack.
+# Layered on top of prometheus-values.yaml, so only the differences live here.
+
+prometheus:
+  prometheusSpec:
+    retention: 15d
+    retentionSize: 45GB
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp2
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 50Gi
+
+alertmanager:
+  alertmanagerSpec:
+    replicas: 2

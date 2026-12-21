@@ -28,7 +28,7 @@ terraform {
 
 
 locals {
-  istio_charts_url = "https://istio-release.storage.googleapis.com/charts"
+  istio_charts_url = "https://blob.istio.io/istio-release/charts"
 }
 
 
@@ -72,7 +72,7 @@ resource "helm_release" "istiod" {
   ]
 
 
-  depends_on = [helm_release.istio_base, helm_release.jaeger_operator,
+  depends_on = [helm_release.istio_base,
     kubectl_manifest.jaeger, kubectl_manifest.istio_namespace
   ]
 
@@ -98,6 +98,7 @@ resource "helm_release" "kiali" {
   name             = "kiali-server"
   chart            = "kiali-server"
   repository       = "https://kiali.org/helm-charts"
+  version          = "2.21.0" # matches Istio 1.29
   namespace        = "istio-system"
   create_namespace = true
 
@@ -124,7 +125,7 @@ resource "helm_release" "kiali" {
     }
   ]
 
-  depends_on = [helm_release.istiod, helm_release.jaeger_operator, kubectl_manifest.jaeger]
+  depends_on = [helm_release.istiod, kubectl_manifest.jaeger]
 
 }
 
@@ -141,45 +142,149 @@ EOF
 }
 
 
-resource "helm_release" "jaeger_operator" {
-  name             = "jaegertracing"
-  chart            = "jaeger-operator"
-  repository       = "https://jaegertracing.github.io/helm-charts"
-  version          = "2.25.0"
-  create_namespace = false
-  namespace        = "jaeger"
+resource "kubectl_manifest" "jaeger_pvc" {
+  count = var.jaeger_persistent_storage ? 1 : 0
 
-  set = [
-    {
-      name  = "rbac.clusterRole"
-      value = true
-    }
-  ]
+  yaml_body = <<EOF
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jaeger-badger
+  namespace: jaeger
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ${var.jaeger_storage_class}
+  resources:
+    requests:
+      storage: ${var.jaeger_storage_size}
+EOF
+
   depends_on = [kubectl_manifest.jaeger_namespace]
 }
 
+# Jaeger all-in-one, run directly instead of through the Jaeger operator
+# (deprecated, and its CronJob API was removed from Kubernetes in 1.25).
 resource "kubectl_manifest" "jaeger" {
   yaml_body = <<EOF
-apiVersion: jaegertracing.io/v1
-kind: Jaeger
+apiVersion: apps/v1
+kind: Deployment
 metadata:
   name: my-jaeger
   namespace: jaeger
+  labels:
+    app: my-jaeger
 spec:
-  strategy: allInOne
-  allInOne:
-    image: jaegertracing/all-in-one:1.54
-    options:
-      log-level: info
-  storage:
-    type: memory
-    options:
-      memory:
-        max-traces: 100000
-  ingress:
-    enabled: false
+  replicas: 1
+  # The badger volume can only be used by one pod at a time
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: my-jaeger
+  template:
+    metadata:
+      labels:
+        app: my-jaeger
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: jaeger
+          image: jaegertracing/all-in-one:1.54
+          env:
+            - name: LOG_LEVEL
+              value: info
+            # Istio sends traces in Zipkin format
+            - name: COLLECTOR_ZIPKIN_HOST_PORT
+              value: ":9411"
+%{if var.jaeger_persistent_storage~}
+            # Badger keeps traces on an EBS volume so they survive pod restarts.
+            - name: SPAN_STORAGE_TYPE
+              value: badger
+            - name: BADGER_EPHEMERAL
+              value: "false"
+            - name: BADGER_DIRECTORY_KEY
+              value: /badger/key
+            - name: BADGER_DIRECTORY_VALUE
+              value: /badger/data
+            - name: BADGER_SPAN_STORE_TTL
+              value: ${var.jaeger_retention}
+%{else~}
+            - name: SPAN_STORAGE_TYPE
+              value: memory
+            - name: MEMORY_MAX_TRACES
+              value: "100000"
+%{endif~}
+          ports:
+            - name: query
+              containerPort: 16686
+            - name: zipkin
+              containerPort: 9411
+            - name: admin
+              containerPort: 14269
+          readinessProbe:
+            httpGet:
+              path: /
+              port: admin
+            initialDelaySeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: admin
+            initialDelaySeconds: 15
+%{if var.jaeger_persistent_storage~}
+          volumeMounts:
+            - name: badger-data
+              mountPath: /badger
+      volumes:
+        - name: badger-data
+          persistentVolumeClaim:
+            claimName: jaeger-badger
+%{endif~}
 EOF
 
-  depends_on = [helm_release.jaeger_operator]
+  depends_on = [kubectl_manifest.jaeger_namespace, kubectl_manifest.jaeger_pvc]
 }
 
+# Jaeger UI/API, used by Kiali
+resource "kubectl_manifest" "jaeger_query_service" {
+  yaml_body = <<EOF
+apiVersion: v1
+kind: Service
+metadata:
+  name: my-jaeger-query
+  namespace: jaeger
+spec:
+  selector:
+    app: my-jaeger
+  ports:
+    - name: http-query
+      port: 16686
+      targetPort: query
+EOF
+
+  depends_on = [kubectl_manifest.jaeger_namespace]
+}
+
+# Trace intake. The name must match meshConfig...zipkin.address in istiod-values.yaml
+resource "kubectl_manifest" "jaeger_collector_service" {
+  yaml_body = <<EOF
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger-collector
+  namespace: jaeger
+spec:
+  selector:
+    app: my-jaeger
+  ports:
+    - name: http-zipkin
+      port: 9411
+      targetPort: zipkin
+EOF
+
+  depends_on = [kubectl_manifest.jaeger_namespace]
+}

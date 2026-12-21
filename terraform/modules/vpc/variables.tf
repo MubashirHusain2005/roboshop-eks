@@ -24,14 +24,6 @@ variable "nodes_name" {
   default = "eks-nodes"
 }
 
-variable "cert_issuer" {
-  description = "Which lets encrypt clusterissuer to use"
-  type        = string
-  default     = "letsencrypt-prod"
-}
-
-
-
 variable "inst_tenancy" {
   type    = string
   default = "default"
@@ -43,37 +35,26 @@ variable "vpc_flow_logs_role" {
 }
 
 
-variable "public_subnets" {
-  type = map(object({
-    cidr = string
-    az   = string
-  }))
-  default = {
-    "public-subnet-2a" = {
-      cidr = "10.0.1.0/24"
-      az   = "eu-west-2a"
-    }
-    "public-subnet-2b" = {
-      cidr = "10.0.2.0/24"
-      az   = "eu-west-2b"
-    }
-  }
+variable "azs" {
+  description = "Availability zones to spread subnets across (one public and one private subnet per AZ)"
+  type        = list(string)
+  default     = ["eu-west-2a", "eu-west-2b"]
 }
 
-variable "private_subnets" {
-  type = map(object({
-    cidr = string
-    az   = string
-  }))
-  default = {
-    "private-subnet-2a" = {
-      cidr = "10.0.3.0/24"
-      az   = "eu-west-2a"
-    }
-    "private-subnet-2b" = {
-      cidr = "10.0.4.0/24"
-      az   = "eu-west-2b"
-    }
-  }
+variable "single_nat_gateway" {
+  description = "Use one shared NAT gateway instead of one per AZ (cheaper, but not highly available)"
+  type        = bool
+  default     = false
 }
 
+variable "log_retention_days" {
+  description = "Retention in days for the VPC flow log CloudWatch log group"
+  type        = number
+  default     = 7
+}
+
+variable "kms_deletion_window_days" {
+  description = "Days before a deleted KMS key is permanently removed (7-30)"
+  type        = number
+  default     = 30
+}

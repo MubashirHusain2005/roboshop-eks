@@ -28,12 +28,19 @@ terraform {
   }
 }
 
+data "aws_region" "current" {}
+
+data "aws_route53_zone" "hosted_zone" {
+  name         = var.domain_name
+  private_zone = false
+}
+
 resource "helm_release" "cert_manager" {
   name             = "cert-manager"
   repository       = "https://charts.jetstack.io"
   chart            = "cert-manager"
   namespace        = "cert-manager"
-  version          = "1.16.1"
+  version          = "v1.21.4"
   create_namespace = true
   wait             = true
   timeout          = 600
@@ -67,8 +74,8 @@ spec:
     solvers:
       - dns01:
           route53:
-            region: eu-west-2
-            hostedZoneID: ${var.hosted_zone_id}
+            region: ${data.aws_region.current.region}
+            hostedZoneID: ${data.aws_route53_zone.hosted_zone.zone_id}
 EOF
 
   depends_on = [helm_release.cert_manager]
@@ -90,8 +97,8 @@ spec:
     solvers:
       - dns01:
           route53:
-            region: eu-west-2
-            hostedZoneID: ${var.hosted_zone_id}
+            region: ${data.aws_region.current.region}
+            hostedZoneID: ${data.aws_route53_zone.hosted_zone.zone_id}
 EOF
   depends_on = [helm_release.cert_manager]
 }
@@ -140,7 +147,7 @@ resource "aws_iam_role_policy" "cert_manager_route53" {
           "route53:ChangeResourceRecordSets",
           "route53:ListResourceRecordSets"
         ]
-        Resource = "arn:aws:route53:::hostedzone/Z09331692XTWCNAOSXR5T"
+        Resource = data.aws_route53_zone.hosted_zone.arn
       },
       {
         Effect   = "Allow"

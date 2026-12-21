@@ -1,12 +1,12 @@
 provider: aws
 aws:
-  region: eu-west-2
+  region: ${region}
 
 policy: sync
 
 registry: txt
 
-txtOwnerId: mubashir-cluster
+txtOwnerId: ${txt_owner_id}
 
 sources:
   - service
@@ -14,7 +14,7 @@ sources:
   - istio-virtualservice
 
 domainFilters:
-  - mubashir.site
+  - ${domain_name}
 
 
 serviceAccount:

@@ -21,12 +21,8 @@ output "cluster_ca" {
 }
 
 
-output "private_node_1_name" {
-  value = aws_eks_node_group.private_node_1.node_group_name
-}
-
-output "private_node_2_name" {
-  value = aws_eks_node_group.private_node_2.node_group_name
+output "node_group_names" {
+  value = [for ng in aws_eks_node_group.this : ng.node_group_name]
 }
 
 output "cluster_id" {

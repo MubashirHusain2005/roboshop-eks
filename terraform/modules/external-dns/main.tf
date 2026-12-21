@@ -33,8 +33,10 @@ data "aws_s3_bucket" "s3_bucket" {
 }
 
 
+data "aws_region" "current" {}
+
 data "aws_route53_zone" "hosted_zone" {
-  name         = "mubashir.site"
+  name         = var.domain_name
   private_zone = false
 }
 
@@ -85,7 +87,7 @@ resource "aws_iam_role_policy" "external_dns_route53" {
         Action = [
           "route53:ChangeResourceRecordSets"
         ]
-        Resource = "arn:aws:route53:::hostedzone/Z09331692XTWCNAOSXR5T"
+        Resource = data.aws_route53_zone.hosted_zone.arn
       },
       {
         Effect = "Allow"
@@ -99,7 +101,7 @@ resource "aws_iam_role_policy" "external_dns_route53" {
         Action = [
           "route53:ListResourceRecordSets"
         ]
-        Resource = "arn:aws:route53:::hostedzone/Z09331692XTWCNAOSXR5T"
+        Resource = data.aws_route53_zone.hosted_zone.arn
       }
     ]
   })
@@ -124,7 +126,7 @@ resource "helm_release" "external_dns" {
   create_namespace = false
   repository       = "https://kubernetes-sigs.github.io/external-dns/"
   chart            = "external-dns"
-  version          = "1.14.0"
+  version          = "1.18.0"
   force_update     = true
   recreate_pods    = true
   cleanup_on_fail  = true
@@ -134,7 +136,10 @@ resource "helm_release" "external_dns" {
   timeout = 600
 
   values = [templatefile(var.external_dns_values_file, {
-    role_arn = aws_iam_role.external_dns.arn
+    role_arn     = aws_iam_role.external_dns.arn
+    domain_name  = var.domain_name
+    txt_owner_id = var.txt_owner_id
+    region       = data.aws_region.current.region
   })]
 
 
@@ -159,6 +164,9 @@ metadata:
 rules:
 - apiGroups: [""]
   resources: ["services", "endpoints", "pods", "nodes"]    
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["discovery.k8s.io"]
+  resources: ["endpointslices"]
   verbs: ["get", "list", "watch"]
 - apiGroups: ["extensions", "networking.k8s.io"]
   resources: ["ingresses"]                                  

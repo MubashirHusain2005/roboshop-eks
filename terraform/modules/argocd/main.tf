@@ -48,7 +48,7 @@ resource "helm_release" "argocd_deploy" {
   create_namespace = false
   repository       = "https://argoproj.github.io/argo-helm"
   chart            = "argo-cd"
-  version          = "7.6.6"
+  version          = "10.11.7"
   timeout          = "600"
   replace          = true
 
@@ -63,7 +63,7 @@ resource "helm_release" "argocd_deploy" {
 
       configs = {
         params = {
-          "server.insecure"   = true
+          "server.insecure"   = var.server_insecure
           "server.localUsers" = true
         }
       }
@@ -82,6 +82,28 @@ resource "helm_release" "argocd_deploy" {
 
 }
 
+# With server.insecure = false, argocd-server only serves HTTPS (self-signed cert).
+# This tells the Istio gateway to open a TLS connection to it instead of plain HTTP.
+resource "kubectl_manifest" "argocd_server_tls" {
+  count = var.server_insecure ? 0 : 1
+
+  yaml_body = <<EOF
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: argocd-server-tls
+  namespace: argo-cd
+spec:
+  host: argocd-server.argo-cd.svc.cluster.local
+  trafficPolicy:
+    tls:
+      mode: SIMPLE
+      insecureSkipVerify: true
+EOF
+
+  depends_on = [helm_release.argocd_deploy]
+}
+
 resource "kubectl_manifest" "robot_app" {
   yaml_body = <<EOF
 apiVersion: argoproj.io/v1alpha1
@@ -98,6 +120,13 @@ spec:
     helm:
       valueFiles:
         - values.yaml
+      parameters:
+        # Which Let's Encrypt ClusterIssuer the app's Certificate uses
+        - name: certificate.issuer
+          value: ${var.cert_issuer}
+        # argocd-server serves TLS itself when not insecure, so Istio must route to 443
+        - name: argocd.port
+          value: "${var.server_insecure ? 80 : 443}"
   destination:
     server: https://kubernetes.default.svc
     namespace: app-space        

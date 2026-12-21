@@ -49,10 +49,13 @@ resource "aws_eks_cluster" "eks_cluster" {
 
   role_arn = var.iam_cluster_role_arn
 
+  # Control-plane log types sent to CloudWatch (api, audit, authenticator, controllerManager, scheduler)
+  enabled_cluster_log_types = var.enabled_cluster_log_types
+
   # Controls how Kubernetes API authentication works
   access_config {
     authentication_mode                         = "API"
-    bootstrap_cluster_creator_admin_permissions = true
+    bootstrap_cluster_creator_admin_permissions = false
   }
 
 
@@ -61,7 +64,8 @@ resource "aws_eks_cluster" "eks_cluster" {
     subnet_ids = var.private_subnet_ids
 
     endpoint_private_access = true
-    endpoint_public_access  = true
+    endpoint_public_access  = var.endpoint_public_access
+    public_access_cidrs     = var.endpoint_public_access ? var.public_access_cidrs : null
   }
 
   encryption_config {
@@ -72,10 +76,16 @@ resource "aws_eks_cluster" "eks_cluster" {
   }
 
   tags = {
-    Environment = "labs"
+    Environment = var.environment
     Project     = "eks-assignment"
   }
 
+
+  # Only used when a cluster is created. Without this, a different value on a running
+  # cluster makes Terraform destroy and rebuild it.
+  lifecycle {
+    ignore_changes = [access_config[0].bootstrap_cluster_creator_admin_permissions]
+  }
 
   depends_on = [
     var.iam_cluster_role_arn
@@ -95,6 +105,9 @@ resource "aws_eks_addon" "metrics_server" {
   cluster_name                = aws_eks_cluster.eks_cluster.name
   addon_name                  = "metrics-server"
   resolve_conflicts_on_update = "OVERWRITE"
+
+
+      depends_on =  [aws_eks_node_group.this]
 
 }
 
@@ -145,8 +158,7 @@ resource "aws_eks_addon" "ebs_csi_driver" {
   depends_on = [
     aws_iam_openid_connect_provider.eks,
     aws_iam_role_policy_attachment.ebs_csi_driver_attach,
-    aws_eks_node_group.private_node_1,
-    aws_eks_node_group.private_node_2
+    aws_eks_node_group.this
   ]
 
 }
@@ -195,27 +207,27 @@ resource "aws_eks_addon" "vpc_cni" {
   depends_on = [
     aws_iam_openid_connect_provider.eks,
     aws_iam_role_policy_attachment.vpc_cni_policy,
-    aws_eks_node_group.private_node_1,
-    aws_eks_node_group.private_node_2
-
+    aws_eks_node_group.this
   ]
 }
 
-##Node Group 1
-resource "aws_eks_node_group" "private_node_1" {
+##Managed node groups, one per entry in var.node_groups (the map key is the node group name)
+resource "aws_eks_node_group" "this" {
+  for_each = var.node_groups
+
   cluster_name    = aws_eks_cluster.eks_cluster.name
   node_role_arn   = var.nodegroup_role_arn
-  node_group_name = var.node_group_name
+  node_group_name = each.key
 
   subnet_ids = var.private_subnet_ids
 
-  capacity_type  = "ON_DEMAND"
-  instance_types = ["t3.large"]
+  capacity_type  = each.value.capacity_type
+  instance_types = each.value.instance_types
 
   scaling_config {
-    desired_size = 2
-    max_size     = 3
-    min_size     = 1
+    desired_size = each.value.desired_size
+    max_size     = each.value.max_size
+    min_size     = each.value.min_size
   }
 
   labels = {
@@ -232,43 +244,6 @@ resource "aws_eks_node_group" "private_node_1" {
     "kubernetes.io/cluster/${aws_eks_cluster.eks_cluster.name}" = "owned"
   }
 
-
-
-  depends_on = [var.nodegroup_role_arn]
-
-}
-
-##Node Group 2
-resource "aws_eks_node_group" "private_node_2" {
-  cluster_name    = aws_eks_cluster.eks_cluster.name
-  node_role_arn   = var.nodegroup_role_arn
-  node_group_name = var.node_group_name_2
-
-  subnet_ids = var.private_subnet_ids
-
-
-  capacity_type  = "ON_DEMAND"
-  instance_types = ["t3.large"]
-
-  scaling_config {
-    desired_size = 2
-    max_size     = 3
-    min_size     = 1
-  }
-
-  labels = {
-    workload = "app" ##Label for  Node affinity
-  }
-
-
-  update_config {
-    max_unavailable = 1
-  }
-
-
-  tags = {
-    "kubernetes.io/cluster/${aws_eks_cluster.eks_cluster.name}" = "owned"
-  }
 
 
   depends_on = [var.nodegroup_role_arn]
@@ -304,13 +279,8 @@ resource "aws_security_group" "nodes" {
   description = "Allow nodes to communicate with each other on all ports"
   vpc_id      = var.vpc_id
 
-  ingress {
-    description = "Allows node to node communication"
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    self        = true
-  }
+  # Ingress rules are separate aws_security_group_rule resources below.
+  # Don't add inline ingress blocks here: Terraform would delete the separate rules.
 
   egress {
     description = "Allow all outbound"
@@ -318,15 +288,6 @@ resource "aws_security_group" "nodes" {
     to_port     = 0
     protocol    = "-1"
     cidr_blocks = ["0.0.0.0/0"]
-  }
-
-
-  ingress {
-    description = "Allow SSH traffic from within VPC only"
-    from_port   = 22
-    to_port     = 22
-    protocol    = "tcp"
-    cidr_blocks = ["10.0.0.0/16"]
   }
 
   tags = {
@@ -337,6 +298,26 @@ resource "aws_security_group" "nodes" {
 
 }
 
+
+resource "aws_security_group_rule" "node_to_node" {
+  description       = "Allows node to node communication"
+  type              = "ingress"
+  from_port         = 0
+  to_port           = 0
+  protocol          = "-1"
+  self              = true
+  security_group_id = aws_security_group.nodes.id
+}
+
+resource "aws_security_group_rule" "node_ssh_from_vpc" {
+  description       = "Allow SSH traffic from within VPC only"
+  type              = "ingress"
+  from_port         = 22
+  to_port           = 22
+  protocol          = "tcp"
+  cidr_blocks       = ["10.0.0.0/16"]
+  security_group_id = aws_security_group.nodes.id
+}
 
 resource "aws_security_group_rule" "cluster_ingress_from_nodes" {
   description              = "Allow nodes to communicate with k8s API server"
@@ -383,6 +364,29 @@ resource "aws_security_group_rule" "node_ingress_webhook" {
 }
 
 
+
+##Managed nodes and the control plane use the security group EKS creates, while Karpenter nodes use node-sg.
+##These two rules let pods on both kinds of node talk to each other (CoreDNS, app traffic, webhooks)
+##and let the control plane reach the kubelet on Karpenter nodes.
+resource "aws_security_group_rule" "managed_nodes_from_karpenter_nodes" {
+  description              = "Allow all traffic from Karpenter nodes"
+  type                     = "ingress"
+  from_port                = 0
+  to_port                  = 0
+  protocol                 = "-1"
+  source_security_group_id = aws_security_group.nodes.id
+  security_group_id        = aws_eks_cluster.eks_cluster.vpc_config[0].cluster_security_group_id
+}
+
+resource "aws_security_group_rule" "karpenter_nodes_from_managed_nodes" {
+  description              = "Allow all traffic from managed nodes and the control plane"
+  type                     = "ingress"
+  from_port                = 0
+  to_port                  = 0
+  protocol                 = "-1"
+  source_security_group_id = aws_eks_cluster.eks_cluster.vpc_config[0].cluster_security_group_id
+  security_group_id        = aws_security_group.nodes.id
+}
 
 resource "aws_security_group_rule" "karpenter_nodes_to_cluster" {
   type                     = "ingress"

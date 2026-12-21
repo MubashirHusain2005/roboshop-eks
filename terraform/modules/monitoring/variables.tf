@@ -3,14 +3,6 @@ variable "cluster_endpoint" {
   type = string
 }
 
-variable "private_node_1_name" {
-  type = string
-}
-
-variable "private_node_2_name" {
-  type = string
-}
-
 variable "prometheus_values_file" {
   type        = string
   description = "Path to Prometheus Helm values file (from root where terraform is run)"
@@ -53,3 +45,8 @@ variable "kyverno_values" {
   }
 }
 
+variable "prometheus_extra_values_files" {
+  description = "Extra Prometheus values files layered on top of the base file, e.g. a prod overlay"
+  type        = list(string)
+  default     = []
+}

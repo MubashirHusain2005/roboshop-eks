@@ -104,7 +104,7 @@ mysql:
 # RABBITMQ
 
 rabbitmq:
-  replicas: 2
+  replicas: 1
   port: 5672
   secretName: rabbitmq-secret
   secretKeys: 
@@ -206,6 +206,9 @@ shipping:
 payment:
   replicas: 1
   secretName: payment-rabbitmq-secret
+  # Dummy payment gateway: checkout only needs a 200 from this URL.
+  # The app's default, https://paypal.com/, blocks automated requests with a 403.
+  gateway: http://catalogue:8080/health
   port: 8080
   resources:
     requests:
