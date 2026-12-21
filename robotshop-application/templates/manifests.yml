@@ -354,6 +354,10 @@ spec:
     metadata:
       labels:
         app: cart
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "{{ .Values.cart.port }}"
+        prometheus.io/path: "/metrics"
     spec:
       containers:
       - name: robot-app-cart
@@ -541,6 +545,10 @@ spec:
     metadata:
       labels:
         app: robotshop-payment
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "{{ .Values.payment.port }}"
+        prometheus.io/path: "/metrics"
     spec:
       containers:
       - name: robot-app-payment

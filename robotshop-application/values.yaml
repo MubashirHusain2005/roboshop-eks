@@ -98,7 +98,7 @@ mysql:
   readinessProbe:
     initialDelaySeconds: 60
     periodSeconds: 10
-    failureThreshold: 20  
+    failureThreshold: 30  
 
 
 # RABBITMQ
@@ -285,8 +285,8 @@ storage:
 # DNS
 
 dns:
-  root: mubashir.site
-  argocd: argocd.mubashir.site
+  root: mubashir2026.my.id
+  argocd: argocd.mubashir2026.my.id
 
 
 
@@ -295,13 +295,13 @@ dns:
 gateway:
   name: web-gateway
   selector: ingress
-  externalDnsHostnames: "mubashir.site, argocd.mubashir.site"
+  externalDnsHostnames: "mubashir2026.my.id, argocd.mubashir2026.my.id"
   httpHosts:
-    - "app-space/mubashir.site"
-    - "argo-cd/argocd.mubashir.site"
+    - "app-space/mubashir2026.my.id"
+    - "argo-cd/argocd.mubashir2026.my.id"
   httpsHosts:
-    - "argo-cd/argocd.mubashir.site"
-    - "app-space/mubashir.site"
+    - "argo-cd/argocd.mubashir2026.my.id"
+    - "app-space/mubashir2026.my.id"
 
 
 # CERTIFICATE
@@ -311,8 +311,8 @@ certificate:
   secretName: mubashir-tls
   issuer: letsencrypt-prod   ##can be staging too
   dnsNames:
-    - mubashir.site
-    - argocd.mubashir.site
+    - mubashir2026.my.id
+    - argocd.mubashir2026.my.id
 
 
 # ARGOCD
