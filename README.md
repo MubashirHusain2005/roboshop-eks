@@ -1,4 +1,4 @@
-# E-Commerce Platform on AWS EKS with Istio
+# Secure E-Commerce Platform on AWS EKS: DevSecOps, GitOps and Istio
 
 A production-grade deployment of a three-tier e-commerce application on AWS EKS, featuring a full GitOps pipeline, service mesh, and observability stack.
 

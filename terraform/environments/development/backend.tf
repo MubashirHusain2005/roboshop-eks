@@ -36,5 +36,15 @@ terraform {
 
 provider "aws" {
   region = var.region
+
+  default_tags {
+    tags = {
+      Project     = "robotshop"
+      Environemnt = "dev"
+      Owner       = "syed"
+      ManagedBy   = "terraform"
+
+    }
+  }
 }
 

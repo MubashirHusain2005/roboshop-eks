@@ -82,7 +82,35 @@ jobs:
           sarif_file: clair_results_${{ matrix.service }}.sarif
 
       - name: Push Docker Image to ECR
-        run: docker push ${{ steps.build-image.outputs.image-ref }}
+        id: push-image
+        env:
+          IMAGE_REF: ${{ steps.build-image.outputs.image-ref }}
+        run: |
+          docker push "$IMAGE_REF"
+          # Sign the immutable digest, not the tag (a tag can be moved to another image)
+          DIGEST_REF=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE_REF")
+          echo "digest-ref=$DIGEST_REF" >> $GITHUB_OUTPUT
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      # Keyless signing: cosign uses this job's GitHub OIDC token (id-token: write) to get a
+      # short-lived Fulcio certificate and records the signature in the Rekor transparency log.
+      # The signature is stored in ECR next to the image (tag sha256-<digest>.sig).
+      - name: Sign image with Cosign
+        env:
+          DIGEST_REF: ${{ steps.push-image.outputs.digest-ref }}
+        run: cosign sign --yes "$DIGEST_REF"
+
+      - name: Verify image signature
+        env:
+          DIGEST_REF: ${{ steps.push-image.outputs.digest-ref }}
+        run: |
+          cosign verify "$DIGEST_REF" \
+            --certificate-identity "https://github.com/${{ github.workflow_ref }}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            > /dev/null
+          echo "Signature verified for $DIGEST_REF"
 
 
 
