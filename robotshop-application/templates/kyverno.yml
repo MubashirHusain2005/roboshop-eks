@@ -1,93 +1,158 @@
-# apiVersion: policies.kyverno.io/v1
-# kind: ValidatingPolicy
-# metadata:
-#   name: require-labels
-# spec:
-#   evaluation:
-#     mode: "Kubernetes"
-#   matchConstraints:
-#     resourceRules:
-#       - apiGroups:   [""]
-#         apiVersions: ["v1"]
-#         operations:  ["CREATE", "UPDATE"]
-#         resources:   ["pods"]
-#   variables:
-#     - name: "labels"
-#       expression: "object.metadata.?labels.orValue([])"
-#   validations:
-#     -  message: "Pods must have 'app' label"
-#        expression: |
-#          has(variables.labels.app) 
+# Kyverno variables use the same double-brace syntax as Helm, so every Kyverno
+# expression is wrapped in a Helm raw string (backticks) to pass through rendering untouched.
 
-# ---
-# apiVersion: kyverno.io/v1
-# kind: ClusterPolicy
-# metadata:
-#   name: require-resource-limits-requests
-# spec:
-#   validationFailureAction: Enforce
-#   rules:
-#     - name: check-container-resources
-#       match:
-#         any:
-#           - resources:
-#               kinds:
-#                 - Pod
-#       validate:
-#         message: "All containers must define resource requests and limits for cpu and memory"
-#         pattern:
-#           spec:
-#             containers:
-#               - resources:
-#                   requests:
-#                     memory: "?*"
-#                     cpu: "?*"
-#                   limits:
-#                     memory: "?*"
-#                     cpu: "?*"
-# ---
-# apiVersion: kyverno.io/v1
-# kind: ClusterPolicy
-# metadata:
-#   name: require-non-root
-# spec:
-#   validationFailureAction: Audit   
-#   background: true
-#   rules:
-#     - name: check-runasnonroot
-#       match:
-#         any:
-#           - resources:
-#               kinds:
-#                 - Pod
-#       validate:
-#         message: "Containers must run as non-root (runAsNonRoot: true required at pod or container level)"
-#         anyPattern:
-#           - spec:
-#               securityContext:
-#                 runAsNonRoot: true
-#           - spec:
-#               containers:
-#                 - securityContext:
-#                     runAsNonRoot: true
-# ---
-# apiVersion: kyverno.io/v1
-# kind: ClusterPolicy
-# metadata:
-#   name: disallow-latest-tag
-# spec:
-#   background: true
-#   rules:
-#     - name: require-image-tag
-#       match:
-#         any:
-#           - resources:
-#               kinds:
-#                 - Pod
-#       validate:
-#         failureAction: Audit
-#         message: "Images must not use the ':latest' tag or be untagged — use an explicit, immutable tag (e.g. git SHA or semver)"
-#         pattern:
-#           spec:
-#             containers:
-#               - image: "!*:latest"
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: restrict-image-registries
+spec:
+  background: true
+  rules:
+    - name: allowed-registries
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+      exclude:
+        any:
+          - resources:
+              namespaces: [kube-system, kyverno]
+      validate:
+        failureAction: Audit
+        message: "Image registry is not on the approved list."
+        deny:
+          conditions:
+            any:
+              - key: "{{`{{ images.[containers, initContainers, ephemeralContainers][].*.registry[] }}`}}"
+                operator: AnyNotIn
+                value:
+                  - 038774803581.dkr.ecr.eu-west-2.amazonaws.com
+                  - 602401143452.dkr.ecr.eu-west-2.amazonaws.com
+                  - docker.io
+                  - quay.io
+                  - ghcr.io
+                  - registry.k8s.io
+                  - reg.kyverno.io
+                  - public.ecr.aws
+                  - ecr-public.aws.com
+
+---
+# Enforced for the application namespaces, audit-only everywhere else so
+# third-party platform charts without limits are reported rather than blocked.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-resource-limits-requests
+spec:
+  background: true
+  rules:
+    - name: enforce-app-container-resources
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces:
+                - {{ .Values.namespaces.app }}
+                - {{ .Values.namespaces.data }}
+      validate:
+        failureAction: Enforce
+        message: "All containers must define resource requests and limits for cpu and memory"
+        pattern:
+          spec:
+            containers:
+              - resources:
+                  requests:
+                    memory: "?*"
+                    cpu: "?*"
+                  limits:
+                    memory: "?*"
+                    cpu: "?*"
+    - name: audit-platform-container-resources
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - {{ .Values.namespaces.app }}
+                - {{ .Values.namespaces.data }}
+                - kube-system
+                - kyverno
+      validate:
+        failureAction: Audit
+        message: "All containers should define resource requests and limits for cpu and memory"
+        pattern:
+          spec:
+            containers:
+              - resources:
+                  requests:
+                    memory: "?*"
+                    cpu: "?*"
+                  limits:
+                    memory: "?*"
+                    cpu: "?*"
+
+---
+# Audit only: the official datastore images, apache (ratings) and nginx (web) still
+# start as root and are reported here until their Dockerfiles set a non-root USER.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-non-root
+spec:
+  background: true
+  rules:
+    - name: check-runasnonroot
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces:
+                - {{ .Values.namespaces.app }}
+                - {{ .Values.namespaces.data }}
+      validate:
+        failureAction: Audit
+        message: "Containers must run as non-root (runAsNonRoot: true required at pod or container level)"
+        anyPattern:
+          - spec:
+              securityContext:
+                runAsNonRoot: true
+          - spec:
+              containers:
+                - securityContext:
+                    runAsNonRoot: true
+
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-latest-tag
+spec:
+  background: true
+  rules:
+    - name: require-image-tag
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+      validate:
+        failureAction: Audit
+        message: "An explicit image tag is required (e.g. git SHA or semver)."
+        foreach:
+          - list: "{{`request.object.spec.[containers, initContainers, ephemeralContainers][]`}}"
+            pattern:
+              image: "*:*"
+    - name: validate-image-tag
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+      validate:
+        failureAction: Audit
+        message: "Using a mutable image tag such as ':latest' is not allowed."
+        foreach:
+          - list: "{{`request.object.spec.[containers, initContainers, ephemeralContainers][]`}}"
+            pattern:
+              image: "!*:latest"

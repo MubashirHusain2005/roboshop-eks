@@ -173,7 +173,9 @@ module "monitoring" {
   prometheus_extra_values_files = [
     for f in var.prometheus_extra_values_files : "${local.values_dir}/${f}"
   ]
-  kyverno_values = var.kyverno_values
+  kyverno_values    = var.kyverno_values
+  oidc_issuer_url   = module.eks.oidc_issuer_url
+  oidc_provider_arn = module.eks.oidc_provider_arn
 
   depends_on = [module.eks, module.istio, module.eso]
 }

@@ -50,3 +50,12 @@ variable "prometheus_extra_values_files" {
   type        = list(string)
   default     = []
 }
+
+
+variable "oidc_issuer_url" {
+  type = string
+}
+
+variable "oidc_provider_arn" {
+  type = string
+}

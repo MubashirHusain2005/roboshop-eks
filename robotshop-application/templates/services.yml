@@ -80,19 +80,6 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: dispatch
-  namespace: {{ .Values.namespaces.app }}
-spec:
-  type: ClusterIP
-  selector:
-    app: dispatch
-  ports:
-  - port: {{ .Values.dispatch.port }}
-    targetPort: {{ .Values.dispatch.port }}
----
-apiVersion: v1
-kind: Service
-metadata:
   name: payment
   namespace: {{ .Values.namespaces.app }}
 spec:
@@ -154,3 +141,72 @@ spec:
   ports:
   - port: {{ .Values.web.port }}
     targetPort: {{ .Values.web.port }}
+
+---
+# Headless: gives StatefulSet pods stable DNS names (mongo-0.mongo-headless).
+# Clients keep using the regular "mongo" Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongo-headless
+  namespace: {{ .Values.namespaces.data }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: mongo
+  ports:
+  - name: tcp
+    port: {{ .Values.mongo.port }}
+    targetPort: {{ .Values.mongo.port }}
+---
+# Headless: gives StatefulSet pods stable DNS names (mysql-0.mysql-headless).
+# Clients keep using the regular "mysql" Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql-headless
+  namespace: {{ .Values.namespaces.app }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: mysql
+  ports:
+  - name: tcp
+    port: {{ .Values.mysql.port }}
+    targetPort: {{ .Values.mysql.port }}
+---
+# Headless: gives StatefulSet pods stable DNS names (redis-0.redis-headless).
+# Clients keep using the regular "redis" Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-headless
+  namespace: {{ .Values.namespaces.data }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: redis
+  ports:
+  - name: tcp
+    port: {{ .Values.redis.port }}
+    targetPort: {{ .Values.redis.port }}
+---
+# Headless: gives StatefulSet pods stable DNS names (rabbitmq-0.rabbitmq-headless).
+# Clients keep using the regular "rabbitmq" Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq-headless
+  namespace: {{ .Values.namespaces.data }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: rabbitmq
+  ports:
+  - name: tcp
+    port: {{ .Values.rabbitmq.port }}
+    targetPort: {{ .Values.rabbitmq.port }}

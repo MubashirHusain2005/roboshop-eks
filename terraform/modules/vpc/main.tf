@@ -32,8 +32,15 @@ data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
 locals {
-  # One public and one private /24 per AZ. Public subnets start at x.x.1.0, private at x.x.11.0,
-  # so adding an AZ later never shifts the CIDRs of the existing subnets.
+  # One public and one private /24 subnet per AZ, named after the AZ's last two characters.
+  # Public subnets start at x.x.1.0, private at x.x.11.0, so adding an AZ later never
+  # shifts the CIDRs of the existing subnets.
+  #
+  # Example: azs = ["eu-west-2a", "eu-west-2b"], vpc_cidr = "10.0.0.0/16" gives
+  #   public_subnets  = { "public-subnet-2a"  = { cidr = "10.0.1.0/24",  az = "eu-west-2a" }
+  #                       "public-subnet-2b"  = { cidr = "10.0.2.0/24",  az = "eu-west-2b" } }
+  #   private_subnets = { "private-subnet-2a" = { cidr = "10.0.11.0/24", az = "eu-west-2a" }
+  #                       "private-subnet-2b" = { cidr = "10.0.12.0/24", az = "eu-west-2b" } }
   public_subnets = {
     for i, az in var.azs : "public-subnet-${substr(az, -2, 2)}" => {
       cidr = cidrsubnet(var.vpc_cidr, 8, i + 1)
@@ -47,8 +54,28 @@ locals {
     }
   }
 
-  # With single_nat_gateway only the first public subnet gets a NAT gateway; otherwise every AZ gets one.
-  nat_subnets = var.single_nat_gateway ? { (keys(local.public_subnets)[0]) = local.public_subnets[keys(local.public_subnets)[0]] } : local.public_subnets
+  # The first public subnet by name, e.g. "public-subnet-2a".
+  first_public_subnet = keys(local.public_subnets)[0]
+
+  # Public subnets that get a NAT gateway:
+  #   single_nat_gateway = true  -> only the first public subnet
+  #   single_nat_gateway = false -> every public subnet (one NAT gateway per AZ)
+  nat_subnets = (
+    var.single_nat_gateway
+    ? { (local.first_public_subnet) = local.public_subnets[local.first_public_subnet] }
+    : local.public_subnets
+  )
+
+  # Which NAT gateway each private subnet sends its traffic through:
+  # the one in its own AZ if there is one, otherwise the single shared NAT gateway.
+  # Example: { "private-subnet-2a" = "public-subnet-2a", "private-subnet-2b" = "public-subnet-2b" }
+  private_subnet_nat = {
+    for key, subnet in local.private_subnets : key => (
+      contains(keys(local.nat_subnets), "public-subnet-${substr(subnet.az, -2, 2)}")
+      ? "public-subnet-${substr(subnet.az, -2, 2)}"
+      : local.first_public_subnet
+    )
+  }
 }
 
 #KMS encryption used later for EKS Cluster encryption
@@ -243,12 +270,8 @@ resource "aws_route_table" "private" {
   vpc_id = aws_vpc.eks_vpc.id
 
   route {
-    cidr_block = "0.0.0.0/0"
-    # Use the NAT gateway in the same AZ when there is one, else the single shared NAT gateway.
-    nat_gateway_id = aws_nat_gateway.ngw[coalescelist([
-      for key, subnet in local.nat_subnets :
-      key if subnet.az == each.value.az
-    ], keys(local.nat_subnets))[0]].id
+    cidr_block     = "0.0.0.0/0"
+    nat_gateway_id = aws_nat_gateway.ngw[local.private_subnet_nat[each.key]].id
   }
 
   tags = {

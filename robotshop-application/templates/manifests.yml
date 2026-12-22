@@ -34,13 +34,15 @@ data:
     appendonly {{ .Values.redis.config.appendonly }}
     appendfsync {{ .Values.redis.config.appendfsync }}
 ---
+# Standalone MongoDB. Do not raise replicas without configuring a replica set:
+# extra pods would be independent databases behind one Service.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: mongo
   namespace: {{ .Values.namespaces.data }}
 spec:
-  serviceName: mongo
+  serviceName: mongo-headless
   replicas: {{ .Values.mongo.replicas }}
   selector:
     matchLabels:
@@ -50,24 +52,14 @@ spec:
       labels:
         app: mongo
     spec:
+      automountServiceAccountToken: false
+      {{- include "robotshop.podSecurityContext.root" . | nindent 6 }}
       affinity:
-        nodeAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-              - matchExpressions:
-                  - key: {{ .Values.global.nodeAffinityKey }}
-                    operator: In
-                    values:
-                      - {{ .Values.global.nodeAffinityValue }}
-        podAntiAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            - labelSelector:
-                matchLabels:
-                  app: mongo
-              topologyKey: kubernetes.io/hostname
+        {{- include "robotshop.nodeAffinity" . | nindent 8 }}
       containers:
       - name: mongo
         image: {{ .Values.global.registry }}/mongo:{{ .Values.global.imageTag }}
+        {{- include "robotshop.containerSecurityContext.root" . | nindent 8 }}
         ports:
         - containerPort: {{ .Values.mongo.port }}
         volumeMounts:
@@ -80,6 +72,19 @@ spec:
           limits:
             cpu: {{ .Values.mongo.resources.limits.cpu }}
             memory: {{ .Values.mongo.resources.limits.memory }}
+        readinessProbe:
+          exec:
+            command: ["mongo", "--quiet", "--eval", "db.adminCommand('ping')"]
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 6
+        livenessProbe:
+          tcpSocket:
+            port: {{ .Values.mongo.port }}
+          initialDelaySeconds: 30
+          periodSeconds: 20
+          failureThreshold: 3
   volumeClaimTemplates:
   - metadata:
       name: mongo-data
@@ -97,7 +102,7 @@ metadata:
   name: mysql
   namespace: {{ .Values.namespaces.app }}
 spec:
-  serviceName: mysql
+  serviceName: mysql-headless
   replicas: {{ .Values.mysql.replicas }}
   selector:
     matchLabels:
@@ -107,26 +112,14 @@ spec:
       labels:
         app: mysql
     spec:
+      automountServiceAccountToken: false
+      {{- include "robotshop.podSecurityContext.root" . | nindent 6 }}
       affinity:
-        nodeAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-            - matchExpressions:
-              - key: {{ .Values.global.nodeAffinityKey }}
-                operator: In
-                values:
-                - {{ .Values.global.nodeAffinityValue }}
-        podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                labelSelector:
-                  matchLabels:
-                    app: mysql
-                topologyKey: kubernetes.io/hostname
+        {{- include "robotshop.nodeAffinity" . | nindent 8 }}
       containers:
       - name: mysql
         image: {{ .Values.global.registry }}/mysql:{{ .Values.mysql.imageTag }}
+        {{- include "robotshop.containerSecurityContext.root" . | nindent 8 }}
         ports:
         - containerPort: {{ .Values.mysql.port }}
           name: mysql
@@ -159,20 +152,8 @@ spec:
         - name: mysql-data
           mountPath: /var/lib/mysql
           subPath: mysql
-        readinessProbe:
-          exec:
-            command:
-            - sh
-            - -c
-            - |
-              mysqladmin ping \
-                -h 127.0.0.1 \
-                -u root \
-                -p"$MYSQL_ROOT_PASSWORD" \
-                --silent
-          initialDelaySeconds: {{ .Values.mysql.readinessProbe.initialDelaySeconds }}
-          periodSeconds: {{ .Values.mysql.readinessProbe.periodSeconds }}
-          failureThreshold: {{ .Values.mysql.readinessProbe.failureThreshold }}
+        # First boot loads a large SQL dump before MySQL listens on TCP, so the startup
+        # probe must allow several minutes or the kubelet kills it mid-initialisation.
         startupProbe:
           exec:
             command:
@@ -184,9 +165,22 @@ spec:
                -u root \
                -p"$MYSQL_ROOT_PASSWORD" \
                --silent
-          initialDelaySeconds: 20
-          periodSeconds: 5
-          failureThreshold: 3
+          initialDelaySeconds: {{ .Values.mysql.startupProbe.initialDelaySeconds }}
+          periodSeconds: {{ .Values.mysql.startupProbe.periodSeconds }}
+          failureThreshold: {{ .Values.mysql.startupProbe.failureThreshold }}
+        readinessProbe:
+          exec:
+            command:
+            - sh
+            - -c
+            - |
+              mysqladmin ping \
+                -h 127.0.0.1 \
+                -u root \
+                -p"$MYSQL_ROOT_PASSWORD" \
+                --silent
+          periodSeconds: {{ .Values.mysql.readinessProbe.periodSeconds }}
+          failureThreshold: {{ .Values.mysql.readinessProbe.failureThreshold }}
         livenessProbe:
           exec:
             command:
@@ -198,7 +192,6 @@ spec:
                 -u root \
                 -p"$MYSQL_ROOT_PASSWORD" \
                 --silent
-          initialDelaySeconds: 0
           periodSeconds: 10
           failureThreshold: 3
   volumeClaimTemplates:
@@ -212,13 +205,15 @@ spec:
         requests:
           storage: {{ .Values.mysql.storage }}
 ---
+# Standalone Redis. Do not raise replicas without Sentinel/replication:
+# extra pods would be independent caches behind one Service.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: redis
   namespace: {{ .Values.namespaces.data }}
 spec:
-  serviceName: redis
+  serviceName: redis-headless
   replicas: {{ .Values.redis.replicas }}
   selector:
     matchLabels:
@@ -228,24 +223,17 @@ spec:
       labels:
         app: redis
     spec:
+      automountServiceAccountToken: false
+      {{- include "robotshop.podSecurityContext.root" . | nindent 6 }}
       affinity:
-        nodeAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-              - matchExpressions:
-                  - key: {{ .Values.global.nodeAffinityKey }}
-                    operator: In
-                    values:
-                      - {{ .Values.global.nodeAffinityValue }}
-        podAntiAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            - labelSelector:
-                matchLabels:
-                  app: redis
-              topologyKey: kubernetes.io/hostname
+        {{- include "robotshop.nodeAffinity" . | nindent 8 }}
       containers:
       - name: redis
         image: {{ .Values.redis.image }}
+        {{- include "robotshop.containerSecurityContext.root" . | nindent 8 }}
+        # Passed as args (not command) so the image's entrypoint sees "redis-server",
+        # fixes /data ownership and drops from root to the redis user.
+        args: ["redis-server", "/usr/local/etc/redis/redis.conf"]
         ports:
         - containerPort: {{ .Values.redis.port }}
         resources:
@@ -261,12 +249,18 @@ spec:
           subPath: redis.conf
         - name: redis-data
           mountPath: /data
-        command:
-        - sh
-        - -c
-        - |
-          redis-server /usr/local/etc/redis/redis.conf \
-          --appendonly yes
+        readinessProbe:
+          exec:
+            command: ["redis-cli", "ping"]
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 3
+        livenessProbe:
+          tcpSocket:
+            port: {{ .Values.redis.port }}
+          initialDelaySeconds: 15
+          periodSeconds: 20
+          failureThreshold: 3
       volumes:
       - name: redis-config
         configMap:
@@ -282,12 +276,15 @@ spec:
         requests:
           storage: {{ .Values.redis.storage }}
 ---
+# StatefulSet (not Deployment) so queued messages and the node identity
+# (rabbit@rabbitmq-0) survive pod restarts.
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: rabbitmq
   namespace: {{ .Values.namespaces.data }}
 spec:
+  serviceName: rabbitmq-headless
   replicas: {{ .Values.rabbitmq.replicas }}
   selector:
     matchLabels:
@@ -297,26 +294,14 @@ spec:
       labels:
         app: rabbitmq
     spec:
+      automountServiceAccountToken: false
+      {{- include "robotshop.podSecurityContext.root" . | nindent 6 }}
       affinity:
-        nodeAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-              - matchExpressions:
-                  - key: {{ .Values.global.nodeAffinityKey }}
-                    operator: In
-                    values:
-                      - {{ .Values.global.nodeAffinityValue }}
-        podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                labelSelector:
-                  matchLabels:
-                    app: rabbitmq
-                topologyKey: kubernetes.io/hostname
+        {{- include "robotshop.nodeAffinity" . | nindent 8 }}
       containers:
       - name: rabbitmq
         image: {{ .Values.rabbitmq.image }}
+        {{- include "robotshop.containerSecurityContext.root" . | nindent 8 }}
         ports:
         - containerPort: {{ .Values.rabbitmq.port }}
         env:
@@ -339,6 +324,32 @@ spec:
           limits:
             cpu: {{ .Values.rabbitmq.resources.limits.cpu }}
             memory: {{ .Values.rabbitmq.resources.limits.memory }}
+        volumeMounts:
+        - name: rabbitmq-data
+          mountPath: /var/lib/rabbitmq
+        readinessProbe:
+          exec:
+            command: ["rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+          initialDelaySeconds: 20
+          periodSeconds: 30
+          timeoutSeconds: 15
+        livenessProbe:
+          exec:
+            command: ["rabbitmq-diagnostics", "-q", "ping"]
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 15
+          failureThreshold: 3
+  volumeClaimTemplates:
+  - metadata:
+      name: rabbitmq-data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      storageClassName: {{ .Values.rabbitmq.storageClass }}
+      resources:
+        requests:
+          storage: {{ .Values.rabbitmq.storage }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -359,10 +370,13 @@ spec:
         prometheus.io/port: "{{ .Values.cart.port }}"
         prometheus.io/path: "/metrics"
     spec:
+      automountServiceAccountToken: false
+      {{- include "robotshop.podSecurityContext.nonroot" . | nindent 6 }}
       containers:
       - name: robot-app-cart
         image: {{ .Values.global.registry }}/cart:{{ .Values.global.imageTag }}
         imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        {{- include "robotshop.containerSecurityContext.nonroot" . | nindent 8 }}
         ports:
         - containerPort: {{ .Values.cart.port }}
         env:
@@ -372,7 +386,7 @@ spec:
           value: {{ .Values.redis.port | quote }}
         - name: CATALOGUE_HOST
           value: catalogue.{{ .Values.namespaces.app }}.svc.cluster.local
-        - name: INSTANA_DISABLE_AUTP_INSTR
+        - name: INSTANA_DISABLE_AUTO_INSTR
           value: "true"
         resources:
           requests:
@@ -409,10 +423,13 @@ spec:
       labels:
         app: catalogue
     spec:
+      automountServiceAccountToken: false
+      {{- include "robotshop.podSecurityContext.nonroot" . | nindent 6 }}
       containers:
       - name: robot-app-catalogue
         image: {{ .Values.global.registry }}/catalogue:{{ .Values.global.imageTag }}
         imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        {{- include "robotshop.containerSecurityContext.nonroot" . | nindent 8 }}
         ports:
         - containerPort: {{ .Values.catalogue.port }}
         env:
@@ -438,6 +455,8 @@ spec:
           initialDelaySeconds: {{ .Values.catalogue.probes.initialDelaySeconds }}
           periodSeconds: {{ .Values.catalogue.probes.periodSeconds }}
 ---
+# Background worker consuming from RabbitMQ: it serves no traffic, so it has no
+# Service and no HTTP probes (the container exits if the process dies).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -453,10 +472,13 @@ spec:
       labels:
         app: dispatch
     spec:
+      automountServiceAccountToken: false
+      {{- include "robotshop.podSecurityContext.nonroot" . | nindent 6 }}
       containers:
       - name: robot-app-dispatch
         image: {{ .Values.global.registry }}/dispatch:{{ .Values.global.imageTag }}
         imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        {{- include "robotshop.containerSecurityContext.nonroot" . | nindent 8 }}
         env:
           - name: AMQP_HOST
             value: rabbitmq.{{ .Values.namespaces.data }}.svc.cluster.local
@@ -483,10 +505,13 @@ spec:
       labels:
         app: shipping
     spec:
+      automountServiceAccountToken: false
+      {{- include "robotshop.podSecurityContext.nonroot" . | nindent 6 }}
       containers:
         - name: robot-app-shipping
           image: {{ .Values.global.registry }}/shipping:{{ .Values.global.imageTag }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          {{- include "robotshop.containerSecurityContext.nonroot" . | nindent 10 }}
           ports:
             - containerPort: {{ .Values.shipping.port }}
           env:
@@ -553,10 +578,13 @@ spec:
         prometheus.io/port: "{{ .Values.payment.port }}"
         prometheus.io/path: "/metrics"
     spec:
+      automountServiceAccountToken: false
+      {{- include "robotshop.podSecurityContext.nonroot" . | nindent 6 }}
       containers:
       - name: robot-app-payment
         image: {{ .Values.global.registry }}/payment:{{ .Values.global.imageTag }}
         imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        {{- include "robotshop.containerSecurityContext.nonroot" . | nindent 8 }}
         ports:
         - containerPort: {{ .Values.payment.port }}
         env:
@@ -611,10 +639,13 @@ spec:
       labels:
         app: robotshop-ratings
     spec:
+      automountServiceAccountToken: false
+      {{- include "robotshop.podSecurityContext.root" . | nindent 6 }}
       containers:
       - name: robot-app-ratings
         image: {{ .Values.global.registry }}/ratings:{{ .Values.global.imageTag }}
         imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        {{- include "robotshop.containerSecurityContext.root" . | nindent 8 }}
         ports:
         - containerPort: {{ .Values.ratings.port }}
         env:
@@ -640,6 +671,19 @@ spec:
           limits:
             cpu: {{ .Values.ratings.resources.limits.cpu }}
             memory: {{ .Values.ratings.resources.limits.memory }}
+        # /_health checks the MySQL connection, so it only gates traffic (readiness);
+        # liveness is a plain TCP check so a database outage does not restart this pod.
+        readinessProbe:
+          httpGet:
+            path: {{ .Values.ratings.probes.path }}
+            port: {{ .Values.ratings.port }}
+          initialDelaySeconds: {{ .Values.ratings.probes.initialDelaySeconds }}
+          periodSeconds: {{ .Values.ratings.probes.periodSeconds }}
+        livenessProbe:
+          tcpSocket:
+            port: {{ .Values.ratings.port }}
+          initialDelaySeconds: {{ .Values.ratings.probes.initialDelaySeconds }}
+          periodSeconds: 20
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -656,10 +700,13 @@ spec:
       labels:
         app: user
     spec:
+      automountServiceAccountToken: false
+      {{- include "robotshop.podSecurityContext.nonroot" . | nindent 6 }}
       containers:
       - name: robot-app-user
         image: {{ .Values.global.registry }}/user:{{ .Values.global.imageTag }}
         imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        {{- include "robotshop.containerSecurityContext.nonroot" . | nindent 8 }}
         ports:
         - containerPort: {{ .Values.user.port }}
         env:
@@ -684,6 +731,18 @@ spec:
           limits:
             cpu: {{ .Values.user.resources.limits.cpu }}
             memory: {{ .Values.user.resources.limits.memory }}
+        livenessProbe:
+          httpGet:
+            path: {{ .Values.user.probes.path }}
+            port: {{ .Values.user.port }}
+          initialDelaySeconds: {{ .Values.user.probes.initialDelaySeconds }}
+          periodSeconds: {{ .Values.user.probes.periodSeconds }}
+        readinessProbe:
+          httpGet:
+            path: {{ .Values.user.probes.path }}
+            port: {{ .Values.user.port }}
+          initialDelaySeconds: {{ .Values.user.probes.initialDelaySeconds }}
+          periodSeconds: {{ .Values.user.probes.periodSeconds }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -702,10 +761,13 @@ spec:
         app: web
         version: {{ .Values.web.stableVersion }}
     spec:
+      automountServiceAccountToken: false
+      {{- include "robotshop.podSecurityContext.root" . | nindent 6 }}
       containers:
       - name: robot-app-web
         image: {{ .Values.global.registry }}/web:{{ .Values.global.imageTag }}
         imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        {{- include "robotshop.containerSecurityContext.root" . | nindent 8 }}
         ports:
         - containerPort: {{ .Values.web.port }}
         env:
@@ -722,6 +784,17 @@ spec:
           limits:
             cpu: {{ .Values.web.resources.limits.cpu }}
             memory: {{ .Values.web.resources.limits.memory }}
+        readinessProbe:
+          httpGet:
+            path: /
+            port: {{ .Values.web.port }}
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: {{ .Values.web.port }}
+          initialDelaySeconds: 15
+          periodSeconds: 20
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -740,10 +813,13 @@ spec:
         app: web
         version: {{ .Values.web.canaryVersion }}
     spec:
+      automountServiceAccountToken: false
+      {{- include "robotshop.podSecurityContext.root" . | nindent 6 }}
       containers:
       - name: robot-app-web-canary
         image: {{ .Values.global.registry }}/web-canary:{{ .Values.web.canaryVersion }}
         imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        {{- include "robotshop.containerSecurityContext.root" . | nindent 8 }}
         ports:
         - containerPort: {{ .Values.web.port }}
         env:
@@ -760,7 +836,14 @@ spec:
           limits:
             cpu: {{ .Values.web.resources.limits.cpu }}
             memory: {{ .Values.web.resources.limits.memory }}
-
----
-
-
+        readinessProbe:
+          httpGet:
+            path: /
+            port: {{ .Values.web.port }}
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: {{ .Values.web.port }}
+          initialDelaySeconds: 15
+          periodSeconds: 20
