@@ -61,6 +61,6 @@ variable "kms_deletion_window_days" {
 
 
 variable "alert_email" {
-  default = "stokemubashir@gmail.com"
+  default     = "stokemubashir@gmail.com"
   description = "Email address for cost alerts"
 }

@@ -66,7 +66,7 @@ resource "aws_sqs_queue" "karpenter_interruption" {
   depends_on = [var.cluster_id]
 }
 
-##This policy ensres that only EventBridge is allowed to send messages,without this spot interruption events cant reach the SQS queue
+##This policy ensures that only EventBridge is allowed to send messages,without this spot interruption events cant reach the SQS queue
 resource "aws_sqs_queue_policy" "karpenter_interruption_policy" {
   queue_url = aws_sqs_queue.karpenter_interruption.id
 
@@ -314,7 +314,6 @@ resource "aws_iam_role" "karpenter_controller_role" {
 }
 
 # Controller permissions follow the official Karpenter v1.9 policy:
-# https://karpenter.sh/v1.9/reference/cloudformation/
 # Split into two policies because the whole thing is close to the 6,144 character IAM limit.
 locals {
   ec2_arn          = "arn:aws:ec2:${var.aws_region}"
@@ -730,29 +729,29 @@ EOF
 }
 
 
-resource "kubernetes_config_map_v1" "aws_auth" {
-  metadata {
-    name      = "aws-auth"
-    namespace = "kube-system"
-  }
+# resource "kubernetes_config_map_v1" "aws_auth" {
+#   metadata {
+#     name      = "aws-auth"
+#     namespace = "kube-system"
+#   }
 
-  data = {
-    mapRoles = yamlencode([
+#   data = {
+#     mapRoles = yamlencode([
 
-      {
-        rolearn  = var.nodegroup_role_arn
-        username = "system:node:{{EC2PrivateDNSName}}"
-        groups   = ["system:bootstrappers", "system:nodes"]
-      },
+#       {
+#         rolearn  = var.nodegroup_role_arn
+#         username = "system:node:{{EC2PrivateDNSName}}"
+#         groups   = ["system:bootstrappers", "system:nodes"]
+#       },
 
-      {
-        rolearn  = aws_iam_role.karpenter_profile_instance_role.arn
-        username = "system:node:{{EC2PrivateDNSName}}"
-        groups   = ["system:bootstrappers", "system:nodes"]
-      }
-    ])
-  }
-}
+#       {
+#         rolearn  = aws_iam_role.karpenter_profile_instance_role.arn
+#         username = "system:node:{{EC2PrivateDNSName}}"
+#         groups   = ["system:bootstrappers", "system:nodes"]
+#       }
+#     ])
+#   }
+# }
 
 
 resource "aws_eks_access_entry" "karpenter_node" {

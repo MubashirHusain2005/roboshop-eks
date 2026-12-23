@@ -402,7 +402,7 @@ resource "aws_iam_role_policy_attachment" "ecr_policy" {
   role       = aws_iam_role.ecr_role.id
 }
 
-
+###Improve this with foreach
 
 # ECR to store my Cart Docker image
 resource "aws_ecr_repository" "cart" {

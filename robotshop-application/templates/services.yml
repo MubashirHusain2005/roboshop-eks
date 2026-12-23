@@ -161,7 +161,6 @@ spec:
     targetPort: {{ .Values.mongo.port }}
 ---
 # Headless: gives StatefulSet pods stable DNS names (mysql-0.mysql-headless).
-# Clients keep using the regular "mysql" Service.
 apiVersion: v1
 kind: Service
 metadata:

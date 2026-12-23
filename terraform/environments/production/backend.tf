@@ -39,10 +39,10 @@ provider "aws" {
 
   default_tags {
     tags = {
-      Project = "robotshop"
+      Project     = "robotshop"
       Environemnt = "dev"
-      Owner = "syed"
-      ManagedBy = "terraform"
+      Owner       = "syed"
+      ManagedBy   = "terraform"
     }
   }
 }

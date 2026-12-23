@@ -152,8 +152,6 @@ spec:
         - name: mysql-data
           mountPath: /var/lib/mysql
           subPath: mysql
-        # First boot loads a large SQL dump before MySQL listens on TCP, so the startup
-        # probe must allow several minutes or the kubelet kills it mid-initialisation.
         startupProbe:
           exec:
             command:
@@ -205,8 +203,7 @@ spec:
         requests:
           storage: {{ .Values.mysql.storage }}
 ---
-# Standalone Redis. Do not raise replicas without Sentinel/replication:
-# extra pods would be independent caches behind one Service.
+# Redis
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -231,8 +228,6 @@ spec:
       - name: redis
         image: {{ .Values.redis.image }}
         {{- include "robotshop.containerSecurityContext.root" . | nindent 8 }}
-        # Passed as args (not command) so the image's entrypoint sees "redis-server",
-        # fixes /data ownership and drops from root to the redis user.
         args: ["redis-server", "/usr/local/etc/redis/redis.conf"]
         ports:
         - containerPort: {{ .Values.redis.port }}
@@ -276,8 +271,7 @@ spec:
         requests:
           storage: {{ .Values.redis.storage }}
 ---
-# StatefulSet (not Deployment) so queued messages and the node identity
-# (rabbit@rabbitmq-0) survive pod restarts.
+
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -455,8 +449,7 @@ spec:
           initialDelaySeconds: {{ .Values.catalogue.probes.initialDelaySeconds }}
           periodSeconds: {{ .Values.catalogue.probes.periodSeconds }}
 ---
-# Background worker consuming from RabbitMQ: it serves no traffic, so it has no
-# Service and no HTTP probes (the container exits if the process dies).
+
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -671,8 +664,6 @@ spec:
           limits:
             cpu: {{ .Values.ratings.resources.limits.cpu }}
             memory: {{ .Values.ratings.resources.limits.memory }}
-        # /_health checks the MySQL connection, so it only gates traffic (readiness);
-        # liveness is a plain TCP check so a database outage does not restart this pod.
         readinessProbe:
           httpGet:
             path: {{ .Values.ratings.probes.path }}

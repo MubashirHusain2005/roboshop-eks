@@ -107,7 +107,7 @@ resource "aws_eks_addon" "metrics_server" {
   resolve_conflicts_on_update = "OVERWRITE"
 
 
-      depends_on =  [aws_eks_node_group.this]
+  depends_on = [aws_eks_node_group.this]
 
 }
 

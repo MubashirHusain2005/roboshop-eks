@@ -41,6 +41,7 @@ metadata:
 EOF
 }
 
+###Installs Istio's CRDS
 resource "helm_release" "istio_base" {
   name             = "istio-base"
   repository       = local.istio_charts_url
@@ -56,6 +57,7 @@ resource "helm_release" "istio_base" {
 
 }
 
+#Istio's Control Plane
 resource "helm_release" "istiod" {
 
   name            = "istiod"
@@ -77,7 +79,7 @@ resource "helm_release" "istiod" {
   ]
 
 }
-
+##Creates an Envoy based gateway to receive traffic from outside the cluster
 resource "helm_release" "istio_ingress" {
   name            = "istio-ingress"
   chart           = "gateway"

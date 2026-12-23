@@ -1,11 +1,11 @@
 resource "aws_sns_topic" "cost_alerts" {
-    name = "robotshop-cost-alerts"
+  name = "robotshop-cost-alerts"
 }
 
 resource "aws_sns_topic_subscription" "email" {
-    topic_arn = aws_sns_topic.cost_alerts.arn
-    protocol = "email"
-    endpoint = var.alert_email
+  topic_arn = aws_sns_topic.cost_alerts.arn
+  protocol  = "email"
+  endpoint  = var.alert_email
 }
 
 
@@ -72,6 +72,9 @@ resource "aws_budgets_budget" "compute" {
     values = [
       "Amazon Elastic Compute Cloud - Compute",
       "Amazon Elastic Kubernetes Service",
+      "Amazon Elastic Load Balancing",
+      "EC2 - Other",
+
     ]
   }
 
@@ -93,6 +96,8 @@ resource "aws_ce_anomaly_monitor" "services" {
   monitor_dimension = "SERVICE"
 }
 
+##Subscription alerts through SNS when an anomaly costs $5 or more
+#to catch sudden spikes
 resource "aws_ce_anomaly_subscription" "alerts" {
   name             = "robotshop-anomaly-alerts"
   frequency        = "IMMEDIATE"
