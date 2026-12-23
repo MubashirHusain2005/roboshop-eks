@@ -73,7 +73,11 @@ module "vpc" {
   single_nat_gateway       = var.single_nat_gateway
   log_retention_days       = var.log_retention_days
   kms_deletion_window_days = var.kms_deletion_window_days
-  depends_on               = [module.iam]
+
+  # Reuse the AWS-managed monitor (only one SERVICE monitor allowed per account)
+  existing_anomaly_monitor_arn = "arn:aws:ce::038774803581:anomalymonitor/4f311161-087f-419e-96ea-feb92172f9f8"
+
+  depends_on = [module.iam]
 }
 
 module "eks" {

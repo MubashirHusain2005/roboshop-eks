@@ -64,3 +64,9 @@ variable "alert_email" {
   default     = "stokemubashir@gmail.com"
   description = "Email address for cost alerts"
 }
+
+variable "existing_anomaly_monitor_arn" {
+  type        = string
+  default     = ""
+  description = "ARN of an existing DIMENSIONAL/SERVICE anomaly monitor to reuse. AWS allows only one per account, so set this if one already exists (e.g. Default-Services-Monitor). Leave empty to create one."
+}

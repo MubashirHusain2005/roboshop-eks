@@ -13,6 +13,8 @@ spec:
       number: 80
       name: http
       protocol: HTTP
+    tls:
+      httpsRedirect: true   # 301 all plain-HTTP requests to HTTPS
     hosts:
       {{- toYaml .Values.gateway.httpHosts | nindent 6 }}
   - port:

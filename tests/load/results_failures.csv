@@ -1,0 +1,4 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+GET,/api/shipping/match/[code]/[text],CatchResponseError('no matching cities'),38,2026-12-23T03:33:19Z,2026-12-23T03:33:59Z
+GET,/api/shipping/codes,HTTPError('503 Server Error: Service Unavailable for url: /api/shipping/codes'),38,2026-12-23T03:33:19Z,2026-12-23T03:33:59Z
+GET,/api/ratings/api/fetch/[sku],HTTPError('503 Server Error: Service Unavailable for url: /api/ratings/api/fetch/[sku]'),120,2026-12-23T03:33:19Z,2026-12-23T03:33:47Z

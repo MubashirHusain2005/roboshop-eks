@@ -82,7 +82,6 @@ resource "helm_release" "argocd_deploy" {
 
 }
 
-# With server.insecure = false, argocd-server only serves HTTPS (self-signed cert).
 # This tells the Istio gateway to open a TLS connection to it instead of plain HTTP.
 resource "kubectl_manifest" "argocd_server_tls" {
   count = var.server_insecure ? 0 : 1

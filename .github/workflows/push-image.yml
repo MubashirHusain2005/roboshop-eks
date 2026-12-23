@@ -94,8 +94,7 @@ jobs:
       - name: Install Cosign
         uses: sigstore/cosign-installer@v3
 
-      # Keyless signing: cosign uses this job's GitHub OIDC token (id-token: write) to get a
-      # short-lived Fulcio certificate and records the signature in the Rekor transparency log.
+
       # The signature is stored in ECR next to the image (tag sha256-<digest>.sig).
       - name: Sign image with Cosign
         env:
