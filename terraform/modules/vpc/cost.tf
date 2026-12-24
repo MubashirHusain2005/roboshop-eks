@@ -90,8 +90,7 @@ resource "aws_budgets_budget" "compute" {
 }
 
 # ---------- Cost Anomaly Detection ----------
-# AWS allows only ONE dimensional SERVICE monitor per account. Reuse an
-# existing one if provided, otherwise create it.
+
 locals {
   anomaly_monitor_arn = var.existing_anomaly_monitor_arn != "" ? var.existing_anomaly_monitor_arn : aws_ce_anomaly_monitor.services[0].arn
 }
